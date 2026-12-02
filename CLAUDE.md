@@ -8,7 +8,7 @@ Read `SPEC.md` (scope, "done when", out of scope) and `GLOSSARY.md` (domain term
 
 ## Branches
 
-`main` holds the code and docs. Work on your own branch from `origin/main` and merge back without rebasing: this repo has `pull.rebase=true`, so use `git fetch` + `git merge origin/main` (never a bare `git pull`), then `git push origin HEAD:main`. No force-push.
+The only repo is `github.com/bad33ndj3/mrdash` (public); the old private `mrdash-dev` is archived. Never push to `main`: work on your own branch from `origin/main`, push it and open a PR on `bad33ndj3/mrdash`; CI must be green and the owner merges. Keep a branch current without rebasing: this repo has `pull.rebase=true`, so use `git fetch` + `git merge origin/main` (never a bare `git pull`). No force-push.
 
 ## Commands
 

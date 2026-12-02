@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the web/dist check diffs against the PR base
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -36,10 +38,19 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      # Only a change to the frontend sources must come with a rebuilt web/dist. Dependency bumps
+      # (Dependabot) change the bundle too, but release.yml rebuilds it, so they need not.
       - name: web/dist is committed and up to date
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git add -N web/dist
-          git diff --exit-code --stat -- web/dist || { echo "::error::web/dist is stale: run make build and commit web/dist"; exit 1; }
+          if git diff --name-only "$BASE_SHA" HEAD | grep -qE '^web/(src/|index\.html|vite\.config|svelte\.config|public/)'; then
+            git add -N web/dist
+            git diff --exit-code --stat -- web/dist || { echo "::error::web/dist is stale: run make build and commit web/dist"; exit 1; }
+          else
+            echo "No frontend source change: skipping the web/dist check."
+          fi
       - run: node --test web/src/*.test.js e2e/fake-gitlab.test.mjs
 
   e2e:
@@ -83,3 +94,29 @@ jobs:
         with:
           version: "~> v2"
           args: check
+
+  # Public repo: every commit in a PR must carry a GitHub noreply identity (author, committer and
+  # Co-authored-by). Not a required check yet; add it in the ruleset to enforce it.
+  identity:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: commits use noreply addresses only
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Allowed: <id>+<name>@users.noreply.github.com (people and [bot]s) and noreply@<host> (GitHub, bots).
+          ok='(@users\.noreply\.github\.com|^noreply@[a-z.]+)$'
+          bad=0
+          for sha in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
+            { git log -1 --format='%ae%n%ce' "$sha"
+              git log -1 --format=%B "$sha" | sed -nE 's/^[Cc]o-authored-by:.*<([^>]*)>.*/\1/p'
+            } | while read -r mail; do
+              [ -z "$mail" ] || echo "$mail" | grep -qE "$ok" || echo "::error::commit ${sha:0:9} uses a non-noreply address: $mail"
+            done | grep -q . && bad=1
+          done
+          [ "$bad" = 0 ] || { echo "Set user.email to your <id>+<name>@users.noreply.github.com address and amend; see docs/development.md."; exit 1; }

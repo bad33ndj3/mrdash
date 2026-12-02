@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -42,5 +43,22 @@ func TestSettingsRejectsUnknownFields(t *testing.T) {
 	handlePutSettings(w, httptest.NewRequest("PUT", "/api/settings", strings.NewReader(`{"token":"geheim"}`)))
 	if w.Code != 400 {
 		t.Fatalf("want 400, got %d", w.Code)
+	}
+}
+
+func TestRepoListReadsOldString(t *testing.T) {
+	var s Settings
+	in := `{"repos":{"mine":"acme/api","review":"","people":["acme/api","acme/web"]}}`
+	if err := json.Unmarshal([]byte(in), &s); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Repos["mine"]; len(got) != 1 || got[0] != "acme/api" {
+		t.Errorf("old string: %v", got)
+	}
+	if got := s.Repos["review"]; len(got) != 0 {
+		t.Errorf("empty string means all: %v", got)
+	}
+	if got := s.Repos["people"]; len(got) != 2 {
+		t.Errorf("list: %v", got)
 	}
 }

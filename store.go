@@ -436,7 +436,7 @@ func load(cfg Config, publish func(*Snapshot)) (*Snapshot, error) {
 func fetchOpen(project string, run func(string, func())) ([]gqlMR, error) {
 	var list []gqlMR
 	var err error
-	run("open-list "+shortName(project), func() { list, err = fetchMRs(project, openIIDsQuery, nil) })
+	run("open-list "+shortName(project), func() { list, err = fetchMRs(project, openIIDsQuery, 100, nil) })
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +479,7 @@ func fetchRest(cfg Config, r *projectData, run func(string, func()), wg *sync.Wa
 	}
 	for i, w := range mergedWindows(time.Now(), cfg.MergedDays, mergedWindowCount) {
 		task(fmt.Sprintf("merged %d", i+1), func() error {
-			got, err := fetchMRs(r.project, mergedMRsQuery, map[string]any{"since": w[0], "before": w[1]})
+			got, err := fetchMRs(r.project, mergedMRsQuery, 50, map[string]any{"since": w[0], "before": w[1]})
 			mu.Lock()
 			r.merged = append(r.merged, got...)
 			mu.Unlock()
@@ -525,10 +525,10 @@ func assemble(cfg Config, me, when string, results []*projectData, partial bool)
 		MRs: map[string]*MR{}, Users: map[string]User{}, Warnings: []string{}}
 	for _, r := range results {
 		if r.err != nil {
-			snap.Warnings = append(snap.Warnings, r.err.Error())
+			snap.Warnings = append(snap.Warnings, warnText(r.project, r.err))
 		}
 		if r.err2 != nil && !partial {
-			snap.Warnings = append(snap.Warnings, r.err2.Error())
+			snap.Warnings = append(snap.Warnings, warnText(r.project, r.err2))
 		}
 		mrs := r.open
 		if !partial {

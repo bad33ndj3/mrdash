@@ -10,6 +10,8 @@ Read `SPEC.md` (scope, "done when", out of scope) and `GLOSSARY.md` (domain term
 
 The only repo is `github.com/bad33ndj3/mrdash` (public); the old private `mrdash-dev` is archived. Never push to `main`: work on your own branch from `origin/main`, push it and open a PR on `bad33ndj3/mrdash`; CI must be green and the owner merges. Keep a branch current without rebasing: this repo has `pull.rebase=true`, so use `git fetch` + `git merge origin/main` (never a bare `git pull`). No force-push.
 
+Commit identity: this repo is public, so every commit (author, committer, `Co-authored-by`) uses your GitHub noreply address (`<id>+<name>@users.noreply.github.com`). Set it per repo with `git config user.email`, because a global or per-directory config can hold a work address. Never name work projects, employers or colleagues in commits, PR titles or descriptions. The `identity` CI job fails a PR that breaks the first rule.
+
 ## Commands
 
 Go: use `/opt/homebrew/bin/go`. The nix `go` on PATH clashes with the homebrew `GOROOT` ("compile: version ... does not match go tool version"). The Makefile already prefers homebrew Go; override with `make GO=...`.

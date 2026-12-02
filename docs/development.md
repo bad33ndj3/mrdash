@@ -6,6 +6,14 @@ See also [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Work on a branch from `origin/main` and open a pull request on [bad33ndj3/mrdash](https://github.com/bad33ndj3/mrdash); do not push to `main`. CI must be green before merging. A `v*` tag publishes a release at once (not a draft).
 
+## Commit identity
+
+The repo is public and history is forever. Every commit (author, committer and `Co-authored-by` trailers) must use a GitHub noreply address: `git config user.email <id>+<name>@users.noreply.github.com` (GitHub shows yours under Settings > Emails). Do not name work projects or employers in commits, PR titles or PR descriptions. The `identity` job in CI checks all commits of a PR and fails on any other address.
+
+## web/dist
+
+`web/dist` is committed so `go build` works without Node. CI checks that it is up to date only when `web/src` or the Vite/Svelte config changes. A dependency bump (Dependabot) does not need a rebuilt `web/dist`: `release.yml` builds the frontend itself.
+
 ## Build from source
 
 ```sh

@@ -45,6 +45,13 @@ const shots = [
     await p.getByTestId('dialog-loading').waitFor({ state: 'detached' })
   }],
   ['10-auditlog', async (p) => { await p.goto(base + '/#audit') }],
+  ['12-repo-filter', async (p) => {
+    await p.goto(base + '/#mine')
+    await p.getByTestId('repo-filter').click()
+    await p.locator('[data-testid=repo-only][data-repo="acme/api"]').click()
+    await p.locator('[data-testid=repo-option][data-repo="acme/web"]').click()
+    await p.locator('[data-testid=repo-option][data-repo="acme/data"]').hover()
+  }],
   ['11-settings', async (p) => { await p.goto(base + '/#settings'); await p.getByTestId('config').waitFor() }],
 ]
 

@@ -4,7 +4,8 @@
   import { statusCounts } from './rows.js'
   import { actionOrder, countLabel, tone } from './lib.js'
   import { groupOptions, groupMRs, toggled, isShut, splitDrafts } from './group.js'
-  import { matches } from './filter.js'
+  import { matches, activeRepos } from './filter.js'
+  import RepoFilter from './RepoFilter.svelte'
   import { sel, pickAll } from './selection.svelte.js'
 
   // view: settings key; mrs: the already sorted MRs of this view.
@@ -15,14 +16,14 @@
   const name = (u) => snap.users[u]?.name || u
   const counts = $derived(statusCounts(mrs))
   const filter = $derived(settings.filters?.[view] ?? '')
-  const repo = $derived(settings.repos?.[view] ?? '')
   const repos = $derived([...new Set(mrs.map((m) => m.project))].sort())
+  const picked = $derived(activeRepos(settings.repos?.[view] ?? [], repos))
   let search = $state('')
   const text = $derived(bar ? search : query)
   // A saved filter for a status or repo that no longer occurs would hide everything: ignore it then.
   const shown = $derived(mrs.filter((m) =>
     (!filter || !counts[filter] || m.status.key === filter) &&
-    (!repo || !repos.includes(repo) || m.project === repo) &&
+    (!picked.length || picked.includes(m.project)) &&
     matches(m, text, name)))
   const split = $derived(by === 'none' && filter !== 'draft' ? splitDrafts(shown) : { work: shown, drafts: [] })
   const groups = $derived(by === 'none'
@@ -36,9 +37,9 @@
     settings.filters[view] = filter === k ? '' : k
     save()
   }
-  function setRepo(e) {
+  function setRepos(list) {
     settings.repos ??= {}
-    settings.repos[view] = e.target.value
+    settings.repos[view] = list
     save()
   }
   function setBy(e) {
@@ -64,10 +65,7 @@
     <div class="tools">
       <input type="search" placeholder="Search title, ref, person" bind:value={search} aria-label="Search" data-testid="search" />
       {#if repos.length > 1}
-        <select value={repo} onchange={setRepo} aria-label="Repo" data-testid="repo-filter">
-          <option value="">All repos</option>
-          {#each repos as p}<option value={p}>{p.slice(p.lastIndexOf('/') + 1)}</option>{/each}
-        </select>
+        <RepoFilter all={repos} selected={picked} onchange={setRepos} />
       {/if}
       <label>Group by
         <select value={by} onchange={setBy} data-testid="groupby">

@@ -16,7 +16,28 @@ type Settings struct {
 	GroupBy   map[string]string   `json:"groupBy"`   // view -> none|author|reviewer|repo|topic|status
 	Collapsed map[string][]string `json:"collapsed"` // view -> "<groupBy>:<group key>" of groups toggled away from their default (open or folded)
 	Filters   map[string]string   `json:"filters"`   // view -> status key shown ("" = all)
-	Repos     map[string]string   `json:"repos"`     // view -> project path shown ("" = all)
+	Repos     map[string]RepoList `json:"repos"`     // view -> project paths shown (empty = all)
+}
+
+// RepoList is the set of repos shown in one view. Older settings.json files stored one path as a
+// string ("" = all): that still loads.
+type RepoList []string
+
+func (r *RepoList) UnmarshalJSON(b []byte) error {
+	var one string
+	if json.Unmarshal(b, &one) == nil {
+		*r = RepoList{}
+		if one != "" {
+			*r = RepoList{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return err
+	}
+	*r = many
+	return nil
 }
 
 const maxSettingsBytes = 64 << 10
@@ -44,7 +65,7 @@ func normalize(s *Settings) {
 		s.Filters = map[string]string{}
 	}
 	if s.Repos == nil {
-		s.Repos = map[string]string{}
+		s.Repos = map[string]RepoList{}
 	}
 	if s.Collapsed == nil {
 		s.Collapsed = map[string][]string{}

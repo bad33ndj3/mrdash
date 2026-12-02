@@ -25,9 +25,46 @@ test('search narrows by title, ref or person; repo filter by project', async ({ 
   await page.getByTestId('search').fill('nothing like this')
   await expect(page.getByText('Nothing matches this filter.')).toBeVisible()
   await page.getByTestId('search').fill('')
-  await page.getByTestId('repo-filter').selectOption('acme/api')
+})
+
+test('repo filter takes several repos, shows them on the button and survives a reload', async ({ page }) => {
+  await page.goto('/')
+  const button = page.getByTestId('repo-filter')
+  const opt = (r) => page.locator(`[data-testid=repo-option][data-repo="acme/${r}"]`)
+  const only = (r) => page.locator(`[data-testid=repo-only][data-repo="acme/${r}"]`)
+  await expect(button).toHaveText('All repos')
+  await button.click()
+  await only('api').click()
+  await expect(button).toHaveText('api')
   await expect(page.getByTestId('mr-row')).toHaveCount(4) // 6 api MRs, 2 drafts folded
-  await page.getByTestId('repo-filter').selectOption('')
+  await opt('web').click()
+  await expect(button).toHaveText('api, web')
+  await expect(opt('web')).toBeChecked()
+  await expect(opt('data')).not.toBeChecked()
+  await opt('data').click()
+  await expect(button).toHaveText('3 repos')
+  await opt('data').click()
+  await opt('web').click({ modifiers: ['Shift'] }) // shift-click = only this one
+  await expect(button).toHaveText('web')
+  await expect(opt('web')).toBeChecked()
+  await expect(opt('api')).not.toBeChecked()
+  await opt('api').click()
+  // combines with the group-by and the status filter
+  await page.getByTestId('groupby').selectOption('repo')
+  await expect(page.getByTestId('group-head')).toHaveCount(2)
+  await page.getByRole('button', { name: 'All repos' }).click()
+  await expect(button).toHaveText('All repos')
+  await expect(page.getByTestId('group-head')).toHaveCount(4)
+  await page.getByTestId('groupby').selectOption('none')
+  await opt('web').click()
+  await opt('api').click()
+  await expect(button).toHaveText('data, infra')
+  await expect(page.getByTestId('mr-row')).toHaveCount(2) // data!401 and infra's MR; no api or web
+  await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).repos.mine).toEqual(['acme/data', 'acme/infra'])
+  await page.reload()
+  await expect(button).toHaveText('data, infra') // saved in settings.json, not in the page
+  await button.click()
+  await page.getByTestId('repo-all').click()
   await expect(page.getByTestId('mr-row')).toHaveCount(MINE_ROWS)
 })
 

@@ -1,0 +1,6 @@
+version: "2"
+linters:
+  default: standard
+  disable:
+    # Best-effort Close/Remove and fire-and-forget calls are deliberate here; vet and staticcheck stay on.
+    - errcheck

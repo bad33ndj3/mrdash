@@ -1,0 +1,79 @@
+/* Signal palette: the colours of a rail yard. Green means go, red means stop, amber means wait. */
+:root {
+  --ground: #e9edf1;
+  --sheet: #f8fafb;
+  --ink: #18242f;
+  --ink-soft: #536373;
+  --rule: #cdd5dd;
+  --go: #16864a;
+  --go-wash: #dcf1e4;
+  --stop: #c8432b;
+  --stop-wash: #f8e1dc;
+  --wait: #b7791f;
+  --wait-wash: #f6ead2;
+  --rail: #2f5d8a;
+  --rail-wash: #dde7f1;
+  --idle: #8a97a4;
+  --display: 'Bricolage Grotesque', 'Schibsted Grotesk', system-ui, sans-serif;
+  --body: 'Schibsted Grotesk', system-ui, sans-serif;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --ground: #121a21;
+    --sheet: #1a242d;
+    --ink: #e4eaef;
+    --ink-soft: #97a6b4;
+    --rule: #2d3a46;
+    --go: #4cc483;
+    --go-wash: #173a28;
+    --stop: #f07a62;
+    --stop-wash: #43231d;
+    --wait: #e2ab4f;
+    --wait-wash: #3c3020;
+    --rail: #79a7d6;
+    --rail-wash: #1d3146;
+    --idle: #6b7986;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 15px/1.45 var(--body);
+}
+
+a { color: inherit; }
+button, input, select { font: inherit; color: inherit; }
+
+button {
+  cursor: pointer;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  border-radius: 8px;
+  padding: 4px 12px;
+}
+button:hover { border-color: var(--ink-soft); }
+button.primary { background: var(--rail); color: var(--sheet); border-color: var(--rail); font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+
+:focus-visible { outline: 2px solid var(--rail); outline-offset: 2px; }
+
+select, input {
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+/* Only digits are tabular: this face also widens punctuation under tnum. */
+time, .n, b { font-variant-numeric: tabular-nums; }

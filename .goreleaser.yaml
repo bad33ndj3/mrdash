@@ -27,4 +27,4 @@ changelog:
     exclude: ["^docs:", "^test:", "^chore:"]
 
 release:
-  draft: true # a human checks the notes and publishes
+  draft: false # published at once; edit the notes afterwards on GitHub if needed

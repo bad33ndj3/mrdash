@@ -2,6 +2,10 @@
 
 See also [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## Workflow
+
+Work on a branch from `origin/main` and open a pull request on [bad33ndj3/mrdash](https://github.com/bad33ndj3/mrdash); do not push to `main`. CI must be green before merging. A `v*` tag publishes a release at once (not a draft).
+
 ## Build from source
 
 ```sh

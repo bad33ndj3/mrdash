@@ -32,7 +32,7 @@ func isOverloaded(err error) bool {
 }
 
 func backoff() {
-	time.Sleep(retryBackoff + time.Duration(rand.Int64N(int64(retryBackoff/2)+1)))
+	time.Sleep(retryBackoff + time.Duration(rand.Int64N(int64(retryBackoff/2)+1))) // #nosec G404 -- jitter, not security
 }
 
 // splitRetry runs f on the iids. On a GitLab timeout it waits, then runs each half on its own

@@ -256,15 +256,15 @@ resolvableDiscussionsCount resolvedDiscussionsCount`
 // Opening the MRs takes two steps. A single query with all fields costs GitLab ~150 ms per MR,
 // one after the other (5-9 s for 48 MRs); the light list is fast (<1 s) and the heavy fields
 // are then fetched in parallel chunks (~3 s). first: $n keeps each chunk under the complexity limit.
-const openIIDsQuery = `query($p: ID!, $after: String) { project(fullPath: $p) {
- mergeRequests(state: opened, first: 100, after: $after) { pageInfo{hasNextPage endCursor} nodes { iid author{username} } } } }`
+const openIIDsQuery = `query($p: ID!, $after: String, $first: Int) { project(fullPath: $p) {
+ mergeRequests(state: opened, first: $first, after: $after) { pageInfo{hasNextPage endCursor} nodes { iid author{username} } } } }`
 
 const openByIIDsQuery = `query($p: ID!, $iids: [String!], $n: Int) { project(fullPath: $p) {
  mergeRequests(iids: $iids, first: $n) { nodes { ` + mrFields + ` } } } }`
 
 // Merged MRs only feed the topic view, so they carry fewer fields and only user comments.
-const mergedMRsQuery = `query($p: ID!, $after: String, $since: Time, $before: Time) { project(fullPath: $p) {
- mergeRequests(state: merged, mergedAfter: $since, mergedBefore: $before, first: 50, after: $after) { pageInfo{hasNextPage endCursor} nodes {
+const mergedMRsQuery = `query($p: ID!, $after: String, $since: Time, $before: Time, $first: Int) { project(fullPath: $p) {
+ mergeRequests(state: merged, mergedAfter: $since, mergedBefore: $before, first: $first, after: $after) { pageInfo{hasNextPage endCursor} nodes {
   id iid title webUrl state draft createdAt updatedAt mergedAt author{username name avatarUrl}
   notes(last: 40, filter: ONLY_COMMENTS) { nodes { id system body createdAt author{username} } } } } } }`
 
@@ -279,25 +279,41 @@ const threadsQuery = `query($p: ID!, $iids: [String!]) { project(fullPath: $p) {
 
 // fetchThreads returns the discussions per iid. Callers pass at most 10 iids.
 func fetchThreads(ctx context.Context, project string, iids []string) (map[string]gqlDiscussions, error) {
-	var page mrPage
-	if err := gql(ctx, threadsQuery, map[string]any{"p": project, "iids": iids}, &page); err != nil {
-		return nil, fmt.Errorf("%s threads: %w", project, err)
-	}
 	out := map[string]gqlDiscussions{}
-	for _, mr := range page.Project.MergeRequests.Nodes {
-		out[mr.IID] = mr.Discussions
-	}
-	return out, nil
+	err := splitRetry(iids, func(c []string) error {
+		var page mrPage
+		if err := gql(ctx, threadsQuery, map[string]any{"p": project, "iids": c}, &page); err != nil {
+			return fmt.Errorf("%s threads: %w", project, err)
+		}
+		for _, mr := range page.Project.MergeRequests.Nodes {
+			out[mr.IID] = mr.Discussions
+		}
+		return nil
+	})
+	return out, err
 }
 
-func fetchMRs(project, query string, vars map[string]any) ([]gqlMR, error) {
+// fetchMRs pages through a project's MRs, first MRs per page. On a GitLab timeout the same page
+// is asked again after a short wait with half the size (never below minPage); the smaller size
+// stays for the rest of the list. At minPage one more plain retry, then it gives up.
+func fetchMRs(project, query string, first int, vars map[string]any) ([]gqlMR, error) {
 	var all []gqlMR
 	var after any
 	for {
-		v := map[string]any{"p": project, "after": after}
+		v := map[string]any{"p": project, "after": after, "first": first}
 		maps.Copy(v, vars)
 		var page mrPage
-		if err := gql(context.Background(), query, v, &page); err != nil {
+		err := gql(context.Background(), query, v, &page)
+		if isOverloaded(err) && first > minPage {
+			backoff()
+			first = max(first/2, minPage)
+			continue
+		}
+		if isOverloaded(err) {
+			backoff()
+			err = gql(context.Background(), query, v, &page)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", project, err)
 		}
 		mrs := page.Project.MergeRequests
@@ -311,23 +327,31 @@ func fetchMRs(project, query string, vars map[string]any) ([]gqlMR, error) {
 
 // fetchOpenChunk reads the full fields of at most openChunk open MRs.
 func fetchOpenChunk(project string, iids []string) ([]gqlMR, error) {
-	var page mrPage
-	if err := gql(context.Background(), openByIIDsQuery, map[string]any{"p": project, "iids": iids, "n": len(iids)}, &page); err != nil {
-		return nil, fmt.Errorf("%s: %w", project, err)
-	}
-	return page.Project.MergeRequests.Nodes, nil
+	var out []gqlMR
+	err := splitRetry(iids, func(c []string) error {
+		var page mrPage
+		if err := gql(context.Background(), openByIIDsQuery, map[string]any{"p": project, "iids": c, "n": len(c)}, &page); err != nil {
+			return fmt.Errorf("%s: %w", project, err)
+		}
+		out = append(out, page.Project.MergeRequests.Nodes...)
+		return nil
+	})
+	return out, err
 }
 
 func fetchNotes(project string, iids []string) (map[string][]gqlNote, error) {
-	var page mrPage
-	if err := gql(context.Background(), notesQuery, map[string]any{"p": project, "iids": iids}, &page); err != nil {
-		return nil, fmt.Errorf("%s notes: %w", project, err)
-	}
 	out := map[string][]gqlNote{}
-	for _, mr := range page.Project.MergeRequests.Nodes {
-		out[mr.IID] = append(mr.Notes.Nodes, mr.Comments.Nodes...)
-	}
-	return out, nil
+	err := splitRetry(iids, func(c []string) error {
+		var page mrPage
+		if err := gql(context.Background(), notesQuery, map[string]any{"p": project, "iids": c}, &page); err != nil {
+			return fmt.Errorf("%s notes: %w", project, err)
+		}
+		for _, mr := range page.Project.MergeRequests.Nodes {
+			out[mr.IID] = append(mr.Notes.Nodes, mr.Comments.Nodes...)
+		}
+		return nil
+	})
+	return out, err
 }
 
 func currentUser() (string, error) {

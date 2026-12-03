@@ -2,7 +2,7 @@
   import Who from './Who.svelte'
   import Icon from './Icon.svelte'
   import StatusBadge from './StatusBadge.svelte'
-  import { ago, cleanTitle, groupLabel, pipelineLabel, safeUrl } from './lib.js'
+  import { ago, cleanTitle, copyRefs, groupLabel, pipelineLabel, safeUrl } from './lib.js'
   import { byAuthor } from './threads.js'
   import { reviewerSlots, rulesApproved, statusLine, extraLabel, whenRel, mrActions } from './rows.js'
   import { sel, pick as select } from './selection.svelte.js'
@@ -31,6 +31,14 @@
   const actions = $derived(mrActions(mr, me))
   const nThreads = $derived(mr.threads?.length || mr.openThreads || 0)
 
+  // Per-row copy: one line, same text as the bulk copy. Brief tick, no toast.
+  let copied = $state('') // '' | 'ok' | 'fail'
+  async function copyRow(e) {
+    e.stopPropagation()
+    try { await copyRefs([mr.ref]); copied = 'ok' } catch { copied = 'fail' }
+    setTimeout(() => (copied = ''), 1500)
+  }
+
   // A click anywhere on the row opens it, except on its own controls.
   function rowClick(e) {
     if (e.target.closest('button, a, select, input, label, form, .panel')) return
@@ -45,6 +53,7 @@
       <input type="checkbox" checked={picked} data-testid="select-mr" aria-label="Select {mr.ref}"
         onclick={(e) => select(mr.ref, list, e.shiftKey)} />
     </label>
+    <div class="main">
     <button class="head" onclick={() => (open = !open)} aria-expanded={open}>
       <span class="t">{cleanTitle(mr.title)}</span>
       <span class="meta">
@@ -55,6 +64,11 @@
         {#if nThreads}<span class="dot threads" data-testid="threads" title="Open threads: expand to see who and what"><Icon name="threads" />{nThreads} {nThreads === 1 ? 'thread' : 'threads'}</span>{/if}
       </span>
     </button>
+    <button class="copyrow" class:done={copied} data-testid="copy-mr" aria-label="Copy {mr.ref}" title={copied === 'fail' ? 'Copy failed' : copied ? 'Copied' : 'Copy link, status and title'} onclick={copyRow}>
+      <Icon name={copied === 'ok' ? 'check' : 'copy'} />
+      <span class="sr" aria-live="polite">{copied === 'ok' ? 'Copied' : copied === 'fail' ? 'Copy failed' : ''}</span>
+    </button>
+    </div>
     <div class="status">
       <StatusBadge status={mr.status} fixed />
       {#if work[mr.ref]}<span class="working" data-testid="working" aria-live="polite"><span class="spin" aria-hidden="true"></span>{work[mr.ref]}…</span>{/if}
@@ -215,6 +229,15 @@
   .row:hover .pick, .pick:focus-within, .row.selecting .pick { opacity: 1; }
   .pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--rail); cursor: pointer; }
   .row.picked { background: color-mix(in srgb, var(--rail-wash) 60%, var(--sheet)); }
+  .main { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+  .main .head { flex: 0 1 auto; }
+  .copyrow { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-soft); cursor: pointer; opacity: 0; transition: opacity .1s; }
+  .row:hover .copyrow, .copyrow:focus-visible, .copyrow.done { opacity: 1; }
+  .copyrow:hover { color: var(--rail); background: var(--rail-wash); }
+  .copyrow:focus-visible { outline: 2px solid var(--rail); outline-offset: 1px; }
+  .copyrow.done { color: var(--go); }
+  @media (hover: none) { .copyrow { opacity: 1; } }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .head { all: unset; box-sizing: border-box; cursor: pointer; display: grid; min-width: 0; gap: 2px; }
   .head:focus-visible { outline: 2px solid var(--rail); outline-offset: 4px; border-radius: 4px; }
   .row:hover .t { text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }

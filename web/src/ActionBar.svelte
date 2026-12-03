@@ -1,6 +1,6 @@
 <script>
   import { sel, clear } from './selection.svelte.js'
-  import { safeUrl } from './lib.js'
+  import { safeUrl, copyRefs } from './lib.js'
 
   // Shown at the bottom once MRs are selected. Writes go through bulk() (one dry-run dialog for all);
   // copy and open only read. No bulk merge, on purpose.
@@ -11,9 +11,7 @@
 
   async function copy() {
     try {
-      const res = await fetch('/api/copy?' + refs.map((r) => 'mr=' + encodeURIComponent(r)).join('&'))
-      if (!res.ok) throw new Error((await res.json()).error)
-      await navigator.clipboard.writeText(await res.text())
+      await copyRefs(refs)
       copied = true
       setTimeout(() => (copied = false), 2000)
     } catch (e) {

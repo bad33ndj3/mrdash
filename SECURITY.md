@@ -4,7 +4,7 @@ Mr. Dash (`mrdash`) acts on GitLab with your own `glab` login, so a bug can mean
 
 ## Report a vulnerability
 
-Report it privately through GitHub: the repository's Security tab, "Report a vulnerability". Do not open a public issue. You get an answer within a week. Fixes go into the next release; there are no backports to older versions.
+Report it privately through GitHub: the repository's Security tab, "Report a vulnerability" ([open the private report form](https://github.com/bad33ndj3/mrdash/security/advisories/new)). Do not open a public issue. You get an answer within a week. Fixes go into the next release; there are no backports to older versions.
 
 In scope: anything that lets another website, user or process make mrdash read or write GitLab, or that leaks the token or local data.
 

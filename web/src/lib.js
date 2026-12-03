@@ -79,3 +79,10 @@ export const actionOrder = ['ready', 'pipeline_failed', 'conflict', 'threads', '
 
 // Links come from GitLab data: only http(s), never javascript: or data:.
 export const safeUrl = (u) => (/^https?:\/\//i.test(u ?? '') ? u : undefined)
+
+// Same text as `mrdash copy --mr`: the server formats it (status, link, title), the page only puts it on the clipboard.
+export async function copyRefs(refs) {
+  const res = await fetch('/api/copy?' + refs.map((r) => 'mr=' + encodeURIComponent(r)).join('&'))
+  if (!res.ok) throw new Error((await res.json()).error)
+  await navigator.clipboard.writeText(await res.text())
+}

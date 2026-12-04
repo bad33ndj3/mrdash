@@ -15,15 +15,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # goreleaser writes the changelog from the git history
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable # newest Go with security fixes; go.mod states only the minimum
           check-latest: true
+          cache: false # release artifacts: no shared cache (cache poisoning)
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false # release artifacts: no shared cache (cache poisoning)
       # The frontend is built here and embedded (go:embed), not taken from the committed web/dist.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

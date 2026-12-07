@@ -20,6 +20,7 @@ type Config struct {
 	MergedDays    int      `toml:"merged_days" json:"mergedDays"`
 	RatePerMin    int      `toml:"rate_per_min" json:"ratePerMin"`
 	Addr          string   `toml:"addr" json:"addr"`
+	AutoUpdate    bool     `toml:"auto_update" json:"autoUpdate"`
 
 	File       string            `toml:"-" json:"file"`       // the config file path
 	FileExists bool              `toml:"-" json:"fileExists"` // false: only defaults and env
@@ -50,8 +51,8 @@ var errNoProjects = errors.New("no projects configured: run `mrdash init` and li
 
 // loadConfig reads defaults, then the file, then the env. Flags are applied by the caller.
 func loadConfig() (Config, error) {
-	c := Config{Host: "gitlab.com", MergedDays: 30, RatePerMin: defaultRatePerMin, Addr: "127.0.0.1:7420", Source: map[string]string{}}
-	for _, k := range []string{"host", "projects", "train_projects", "merged_days", "rate_per_min", "addr"} {
+	c := Config{Host: "gitlab.com", MergedDays: 30, RatePerMin: defaultRatePerMin, Addr: "127.0.0.1:7420", AutoUpdate: true, Source: map[string]string{}}
+	for _, k := range []string{"host", "projects", "train_projects", "merged_days", "rate_per_min", "addr", "auto_update"} {
 		c.Source[k] = "default"
 	}
 	path, err := configPath()
@@ -97,6 +98,12 @@ func loadConfig() (Config, error) {
 	num("rate_per_min", "MRDASH_RATE_PER_MIN", &c.RatePerMin) // limit.go also reads it live
 	str("addr", "MRDASH_ADDR", &c.Addr)
 
+	if v := os.Getenv("MRDASH_AUTO_UPDATE"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.AutoUpdate, c.Source["auto_update"] = b, "env MRDASH_AUTO_UPDATE"
+		}
+	}
+
 	trainProjects = map[string]bool{}
 	for _, p := range c.TrainProjects {
 		trainProjects[p] = true
@@ -130,6 +137,9 @@ rate_per_min = 30
 
 # Where mrdash serve listens. Loopback only (127.0.0.1, ::1, localhost): the page acts with your GitLab login.
 addr = "127.0.0.1:7420"
+
+# Check GitHub for a new release every few hours, install it over this binary and restart serve.
+auto_update = true
 `
 
 // initConfig writes the commented template, never over an existing file.

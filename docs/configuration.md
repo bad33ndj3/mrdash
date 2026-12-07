@@ -15,6 +15,7 @@ train_projects = ["mygroup/api"]                      # projects that use merge 
 merged_days = 30                                      # how far back merged MRs count for topics
 rate_per_min = 30                                     # GitLab requests per minute, all mrdash processes together; 0 = no limit
 addr = "127.0.0.1:7420"                               # where mrdash serve listens; loopback only
+auto_update = true                                    # serve installs new GitHub releases and restarts itself
 ```
 
 Precedence, lowest first: built-in default, then the config file, then an env var, then a flag.
@@ -27,5 +28,6 @@ Precedence, lowest first: built-in default, then the config file, then an env va
 | `merged_days` | `MRDASH_MERGED_DAYS` | |
 | `rate_per_min` | `MRDASH_RATE_PER_MIN` | |
 | `addr` | `MRDASH_ADDR` | `--addr` |
+| `auto_update` | `MRDASH_AUTO_UPDATE` (`0` = off) | |
 
 GitLab's GraphQL API does not say whether a project uses merge trains, so list those yourself. An unknown key in the file is an error, so a typo does not go unnoticed. The Settings tab shows the same values read-only; change the file and restart `mrdash serve`.

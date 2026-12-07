@@ -75,6 +75,6 @@ mrdash topics prune --dry-run                             # topics of closed or 
 
 ## The page
 
-`mrdash serve --open` starts the live dashboard at http://127.0.0.1:7420 (one per user; a second one points to the first). Start it only when the user asks.
+`mrdash serve --open` starts the live dashboard at http://127.0.0.1:7420 (one per user; a second one points to the first). Start it only when the user asks. `mrdash autostart on` and `mrdash autostart off` run it at login (launchd/systemd); serve updates itself from GitHub releases unless `auto_update = false`; `mrdash version` prints the version. Change autostart only when the user asks.
 
 What each write sends to GitLab, who gets mail and how to undo it: `MUTATIONS.md`.

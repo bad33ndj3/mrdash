@@ -52,6 +52,15 @@ $EDITOR ~/.config/mrdash/config.toml   # list your projects
 mrdash serve --open                # http://127.0.0.1:7420
 ```
 
+### Start at login, stay up to date
+
+```sh
+mrdash autostart on     # launchd (macOS) or systemd user unit (Linux): serve starts at login and restarts when it stops
+mrdash autostart off
+```
+
+While `serve` runs it checks the GitHub releases every 6 hours. A newer release is downloaded, checked against `checksums.txt`, installed over the binary and `serve` restarts into it. Builds from source (`mrdash version` says `dev`) never update. Turn it off with `auto_update = false` or `MRDASH_AUTO_UPDATE=0`.
+
 ## Safety
 
 - It borrows `glab`'s login and keeps the token in memory only; nothing is stored.

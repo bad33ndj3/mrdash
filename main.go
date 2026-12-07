@@ -31,6 +31,8 @@ const usage = `mrdash: MR review dashboard (GitLab login via glab)
   mrdash config                                     (effective settings and where each comes from, JSON)
   mrdash skill                                      (the agent skill, SKILL.md, for ~/.claude/skills/mrdash/)
   mrdash serve [--addr 127.0.0.1:7420] [--open]
+  mrdash autostart on|off                           (start serve at login, restart it when it stops)
+  mrdash version
   mrdash view <mine|review|people|topics|claimable|all>
   mrdash claim <ref> [--group G] [--dry-run]
   mrdash claim --mr <ref> --mr <ref> [--group G] [--dry-run]   (bulk: JSON with plans, skipped, failed)
@@ -59,7 +61,8 @@ Bulk (--mr, max 50): only claim, topic, automerge, retry and draft. Merging is n
 Topics live in $XDG_CONFIG_HOME/mrdash/topics.json (else ~/.config/mrdash/topics.json), never in GitLab.
 Config: $XDG_CONFIG_HOME/mrdash/config.toml (else ~/.config/mrdash/config.toml); mrdash init writes one.
 Precedence, lowest first: default < config file < env < flag. Env: MRDASH_GITLAB_HOST, MRDASH_PROJECTS,
-MRDASH_TRAIN_PROJECTS (comma-separated paths), MRDASH_MERGED_DAYS, MRDASH_RATE_PER_MIN, MRDASH_ADDR.
+MRDASH_TRAIN_PROJECTS (comma-separated paths), MRDASH_MERGED_DAYS, MRDASH_RATE_PER_MIN, MRDASH_ADDR,
+MRDASH_AUTO_UPDATE (serve checks GitHub releases every 6 h and restarts into a new one; 0 turns it off).
 `
 
 func main() {
@@ -93,6 +96,16 @@ func run(args []string) error {
 	if cmd == "skill" {
 		fmt.Print(skillMD)
 		return nil
+	}
+	if cmd == "version" {
+		fmt.Println(currentVersion())
+		return nil
+	}
+	if cmd == "autostart" {
+		if len(rest) != 1 || (rest[0] != "on" && rest[0] != "off") {
+			return fmt.Errorf("usage: mrdash autostart on|off")
+		}
+		return autostart(rest[0] == "on")
 	}
 	if cmd == "init" {
 		path, err := initConfig()
@@ -341,6 +354,9 @@ func serve(store *Store, addr string, open bool) error {
 	defer release()
 	store.live = true
 	go store.RunPoller(context.Background())
+	if store.cfg.AutoUpdate {
+		go runUpdater(context.Background(), release)
+	}
 
 	sub, _ := fs.Sub(dist, "web/dist")
 	mux := http.NewServeMux()

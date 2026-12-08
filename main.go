@@ -404,6 +404,10 @@ func serve(store *Store, addr string, open bool) error {
 		reply(w, nil, err)
 	})
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) { reply(w, store.cfg, nil) })
+	versions := &versionCache{}
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, versions.info(r.Context(), store.cfg.AutoUpdate), nil)
+	})
 	mux.HandleFunc("GET /api/settings", handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", handlePutSettings)
 	mux.HandleFunc("GET /api/audit", func(w http.ResponseWriter, r *http.Request) {

@@ -99,7 +99,7 @@ test('back to draft, only on your own open MR, also in bulk', async ({ page, fak
   const muts = await dryRunThenConfirm(page, fake, r, 'draft', 'goes back to draft')
   expect(muts).toEqual([{ operation: 'mergeRequestSetDraft', variables: { p: P.api, iid: '105', draft: true } }])
   await expandDrafts(page)
-  await expect(row(page, 'api!105').getByTestId('status-badge')).toHaveText('Draft')
+  await expect(row(page, 'api!105').getByTestId('status-badge')).toContainText('Draft')
   const res = await page.request.post('/api/action', { data: { action: 'draft', ref: 'web!201', dryRun: true } })
   expect(res.ok()).toBe(false) // someone else's MR
 

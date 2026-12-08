@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -13,11 +12,11 @@ func approvalMR(draft bool) (gqlMR, MR) {
 	return g, m
 }
 
-func TestDraftKeepsRedPipelineAndConflictAsLabels(t *testing.T) {
+func TestDraftShowsUnderlyingStatus(t *testing.T) {
 	g, m := approvalMR(true)
 	m.Pipeline, m.Conflicts, m.OpenThreads = "FAILED", true, 3
 	st := statusOf(g, m)
-	if st.Key != "draft" || !slices.Equal(st.Labels, []string{"Pipeline failed", "Conflict"}) {
+	if st.Key != "draft" || len(st.Labels) != 0 || st.Under == nil || st.Under.Key != "pipeline_failed" {
 		t.Fatalf("got %+v", st)
 	}
 	if rank("draft") != rank("merged")+1 {

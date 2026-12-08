@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -44,6 +45,10 @@ func currentVersion() string {
 	if v == "" {
 		if bi, ok := debug.ReadBuildInfo(); ok {
 			v = strings.TrimPrefix(bi.Main.Version, "v")
+			// A build from a git checkout is a pseudo-version (v0.2.1-0.2026…, +dirty): not a release.
+			if strings.ContainsAny(v, "-+") {
+				return "dev"
+			}
 		}
 	}
 	if _, ok := parseVersion(v); !ok {
@@ -104,27 +109,77 @@ func updateGet(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// updateOnce installs the latest release over exe when it is newer than current. It reports the
-// new version, or "" when there is nothing to do. The archive must match checksums.txt.
-func updateOnce(ctx context.Context, current, exe string) (string, error) {
+// latestTag asks GitHub for the tag of the latest release ("v0.3.0").
+func latestTag(ctx context.Context) (string, error) {
 	body, err := updateGet(ctx, releaseAPI)
 	if err != nil {
 		return "", err
 	}
+	defer body.Close()
 	var rel struct {
 		Tag string `json:"tag_name"`
 	}
-	err = json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&rel)
-	body.Close()
+	if err := json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&rel); err != nil {
+		return "", err
+	}
+	return rel.Tag, nil
+}
+
+// VersionInfo feeds the footer of the page: what runs, whether GitHub has something newer, and how to get it.
+type VersionInfo struct {
+	Current    string `json:"current"`          // "dev" for a source build
+	Latest     string `json:"latest,omitempty"` // empty when unknown (dev build, offline)
+	Update     bool   `json:"update"`           // Latest is newer than Current
+	AutoUpdate bool   `json:"autoUpdate"`       // serve installs it by itself
+	Repo       string `json:"repo"`             // https://github.com/<owner>/<name>
+	ReleaseURL string `json:"releaseUrl,omitempty"`
+}
+
+const versionTTL = time.Hour
+
+// versionCache remembers the answer from GitHub, so opening the page never costs a request per click.
+type versionCache struct {
+	mu     sync.Mutex
+	at     time.Time
+	latest string
+}
+
+// info never fails: when GitHub does not answer, Latest stays empty and the page shows no update.
+// A dev build skips the check, like the updater does.
+func (c *versionCache) info(ctx context.Context, autoUpdate bool) VersionInfo {
+	cur := currentVersion()
+	out := VersionInfo{Current: cur, AutoUpdate: autoUpdate, Repo: "https://github.com/" + updateRepo}
+	if cur == "dev" {
+		return out
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.at.IsZero() || time.Since(c.at) > versionTTL {
+		c.at = time.Now() // also after a failure: do not hammer GitHub while it is down
+		if tag, err := latestTag(ctx); err == nil {
+			c.latest = strings.TrimPrefix(tag, "v")
+		}
+	}
+	if newer(c.latest, cur) {
+		out.Latest, out.Update = c.latest, true
+		out.ReleaseURL = out.Repo + "/releases/tag/v" + c.latest
+	}
+	return out
+}
+
+// updateOnce installs the latest release over exe when it is newer than current. It reports the
+// new version, or "" when there is nothing to do. The archive must match checksums.txt.
+func updateOnce(ctx context.Context, current, exe string) (string, error) {
+	tag, err := latestTag(ctx)
 	if err != nil {
 		return "", err
 	}
-	latest := strings.TrimPrefix(rel.Tag, "v")
+	latest := strings.TrimPrefix(tag, "v")
 	if !newer(latest, current) {
 		return "", nil
 	}
 	archive := fmt.Sprintf("mrdash_%s_%s_%s.tar.gz", latest, runtime.GOOS, runtime.GOARCH)
-	base := releaseDownload + "/" + rel.Tag + "/"
+	base := releaseDownload + "/" + tag + "/"
 
 	sums, err := updateGet(ctx, base+"checksums.txt")
 	if err != nil {
@@ -142,7 +197,7 @@ func updateOnce(ctx context.Context, current, exe string) (string, error) {
 		}
 	}
 	if want == "" {
-		return "", fmt.Errorf("no checksum for %s in release %s", archive, rel.Tag)
+		return "", fmt.Errorf("no checksum for %s in release %s", archive, tag)
 	}
 
 	tgz, err := updateGet(ctx, base+archive)

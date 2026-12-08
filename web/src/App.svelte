@@ -37,6 +37,9 @@
     settings = { repos: {}, ...s }
     if (!isTab(location.hash.slice(1)) && isTab(s.tab)) tab = s.tab
   }).catch(() => {}).finally(() => (ready = true))
+  // What runs, and whether GitHub has a newer release. Best effort: no footer when it fails.
+  let ver = $state(null)
+  api('/api/version').then((v) => (ver = v)).catch(() => {})
   let snap = $state(null)
   let error = $state('')
   let loading = $state(false)
@@ -260,6 +263,16 @@
   {#if error}
     <div class="notice">GitLab returned an error: {error}. Check `glab auth status` and click Refresh.</div>
   {/if}
+  {#if ver?.update}
+    <details class="notice update" data-testid="update">
+      <summary><strong>Update available: v{ver.latest}</strong> (you run v{ver.current}) · <a href={ver.releaseUrl} target="_blank" rel="noreferrer">release notes</a> · how to update</summary>
+      <ol>
+        {#if ver.autoUpdate}<li>Nothing to do: <code>mrdash serve</code> installs it by itself within 6 hours and restarts.</li>{/if}
+        <li>Sooner: run <code>go install github.com/bad33ndj3/mrdash@v{ver.latest}</code>, or download the archive from the <a href={ver.releaseUrl} target="_blank" rel="noreferrer">release page</a> and replace the <code>mrdash</code> binary.</li>
+        <li>Restart <code>mrdash serve</code> (with <code>mrdash autostart on</code> it restarts itself).</li>
+      </ol>
+    </details>
+  {/if}
   {#if snap?.warnings.length}
     <div class="notice">Not everything loaded: {snap.warnings.join('; ')}</div>
   {/if}
@@ -431,6 +444,12 @@
       {/if}
     {/if}
   {/if}
+  {#if ver}
+    <footer data-testid="about">
+      <span>Mr. Dash {ver.current === 'dev' ? 'dev build' : 'v' + ver.current}</span>
+      <a href={ver.repo} target="_blank" rel="noreferrer" data-testid="star">★ Star Mr. Dash on GitHub</a>
+    </footer>
+  {/if}
 </main>
 
 {#if pending}
@@ -502,6 +521,10 @@
   .toolbar select, .toolbar input { margin-left: 6px; }
   .tools { display: flex; gap: 10px; align-items: center; }
   .empty { color: var(--ink-soft); padding: 24px 0; }
+  .update { border-left-color: var(--rail); background: var(--rail-wash); }
+  .update summary { cursor: pointer; }
+  .update ol { margin: 8px 0 0; padding-left: 20px; }
+  footer { margin-top: 40px; display: flex; gap: 16px; flex-wrap: wrap; color: var(--ink-soft); font-size: 13px; }
   .notice { margin-bottom: 16px; padding: 10px 14px; border-left: 4px solid var(--stop); background: var(--stop-wash); }
   .tone-go { --c: var(--go); } .tone-stop { --c: var(--stop); } .tone-wait { --c: var(--wait); } .tone-rail { --c: var(--rail); } .tone-idle { --c: var(--idle); }
   .chev { width: 18px; height: 18px; fill: none; stroke: var(--ink-soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; flex: none; }

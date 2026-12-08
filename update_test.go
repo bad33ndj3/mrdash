@@ -102,3 +102,23 @@ func TestUpdateOnceRejectsBadChecksum(t *testing.T) {
 		t.Error("temp file left behind")
 	}
 }
+
+func TestVersionInfo(t *testing.T) {
+	fakeRelease(t, "x", "") // latest is v0.2.0
+	old := version
+	t.Cleanup(func() { version = old })
+
+	version = "0.1.0"
+	got := (&versionCache{}).info(context.Background(), true)
+	if !got.Update || got.Latest != "0.2.0" || !got.AutoUpdate || got.ReleaseURL != "https://github.com/bad33ndj3/mrdash/releases/tag/v0.2.0" {
+		t.Errorf("old build: %+v", got)
+	}
+	version = "0.2.0"
+	if got := (&versionCache{}).info(context.Background(), false); got.Update || got.Latest != "" || got.Current != "0.2.0" {
+		t.Errorf("current build: %+v", got)
+	}
+	version = ""
+	if got := (&versionCache{}).info(context.Background(), false); got.Current != "dev" || got.Update || got.Repo == "" {
+		t.Errorf("dev build must not ask GitHub: %+v", got)
+	}
+}

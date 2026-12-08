@@ -173,7 +173,7 @@ func updateOnce(ctx context.Context, current, exe string) (string, error) {
 	return latest, nil
 }
 
-// extractBinary writes the "mrdash" entry of the archive to dst (0755).
+// extractBinary writes the "mrdash" entry of the archive to dst (0700).
 func extractBinary(tr *tar.Reader, dst string) error {
 	for {
 		hd, err := tr.Next()
@@ -186,7 +186,7 @@ func extractBinary(tr *tar.Reader, dst string) error {
 		if filepath.Base(hd.Name) != "mrdash" || hd.Typeflag != tar.TypeReg {
 			continue
 		}
-		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o700) // #nosec G302 -- the binary must be executable, owner only
 		if err != nil {
 			return err
 		}

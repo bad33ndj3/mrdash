@@ -81,11 +81,12 @@ func autostartDarwin(on bool, home, exe, path string) error {
 		return err
 	}
 	logFile := filepath.Join(dir, "serve.log")
-	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(plist), 0o750); err != nil {
 		return err
 	}
 	body := fmt.Sprintf(plistTemplate, launchdLabel, exe, path, logFile, logFile)
-	if err := os.WriteFile(plist, []byte(body), 0o644); err != nil {
+	err = os.WriteFile(plist, []byte(body), 0o600) // #nosec G703 -- path is under the user home
+	if err != nil {
 		return err
 	}
 	if out, err := exec.Command("launchctl", "bootstrap", domain, plist).CombinedOutput(); err != nil {
@@ -105,10 +106,11 @@ func autostartLinux(on bool, home, exe, path string) error {
 		fmt.Println("autostart off")
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(unit), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(unit, []byte(fmt.Sprintf(unitTemplate, exe, path)), 0o644); err != nil {
+	err := os.WriteFile(unit, []byte(fmt.Sprintf(unitTemplate, exe, path)), 0o600) // #nosec G703 -- path is under the user home
+	if err != nil {
 		return err
 	}
 	for _, args := range [][]string{{"daemon-reload"}, {"enable", "--now", "mrdash.service"}} {

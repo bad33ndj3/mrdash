@@ -40,7 +40,8 @@ type Status struct {
 	Label  string   `json:"label"`
 	Detail string   `json:"detail,omitempty"`
 	Actors []string `json:"actors"`           // who must act; a group name when no person is known
-	Labels []string `json:"labels,omitempty"` // extra labels next to the status: auto-merge, red pipeline on a draft
+	Labels []string `json:"labels,omitempty"` // extra labels next to the status: auto-merge
+	Under  *Status  `json:"under,omitempty"`  // draft only: the status it would have as a ready MR, shown beside "Draft"
 	Rank   int      `json:"rank"`
 	Sort   int      `json:"sort"` // position in actionOrder: what Mine and Review sort on
 }
@@ -302,16 +303,12 @@ func canOf(g gqlMR, m MR) Can {
 
 func statusOf(g gqlMR, m MR) Status {
 	st := baseStatus(g, m)
-	switch {
-	case st.Key == "merged" || st.Key == "train":
-		// Nothing left to block: no extra labels.
-	case m.Draft:
-		// A draft keeps its red pipeline and conflict visible.
-		if m.Pipeline == "FAILED" {
-			st.Labels = append(st.Labels, "Pipeline failed")
-		}
-		if m.Conflicts {
-			st.Labels = append(st.Labels, "Conflict")
+	if m.Draft && st.Key == "draft" {
+		// A draft still shows what it waits for: red pipeline, conflict, approval.
+		ready := m
+		ready.Draft = false
+		if u := baseStatus(g, ready); u.Key != "unknown" && u.Key != "train" && u.Key != "merged" {
+			st.Under = &Status{Key: u.Key, Label: u.Label, Detail: u.Detail, Actors: u.Actors}
 		}
 	}
 	if g.AutoMergeEnabled && st.Key != "merged" && st.Key != "train" {

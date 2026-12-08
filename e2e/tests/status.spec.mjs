@@ -24,18 +24,17 @@ test.describe('status badges', () => {
     expect(all.slice(-2).sort()).toEqual(['api!102', 'api!103'])
   })
 
-  test('draft keeps a red pipeline and a conflict visible as labels', async ({ page }) => {
+  test('draft shows what it waits for next to Draft', async ({ page }) => {
     await expandDrafts(page)
-    await expect(badge(page, 'api!102')).toHaveText('Draft')
-    await expect(extras(page, 'api!102')).toHaveText(['Pipeline failed', 'Conflict'])
+    await expect(badge(page, 'api!102')).toContainText('Draft')
+    await expect(badge(page, 'api!102')).toContainText('Pipeline failed')
     // Every badge carries an icon, so colour is never the only signal.
     await expect(badge(page, 'api!102').locator('svg')).toHaveCount(1)
-    await expect(extras(page, 'api!102').locator('svg')).toHaveCount(2)
   })
 
   test('a plain draft has no extra labels, and "Draft:" never repeats in the title', async ({ page }) => {
     await expandDrafts(page)
-    await expect(badge(page, 'api!103')).toHaveText('Draft')
+    await expect(badge(page, 'api!103')).toContainText('Draft')
     await expect(extras(page, 'api!103')).toHaveCount(0)
   })
 

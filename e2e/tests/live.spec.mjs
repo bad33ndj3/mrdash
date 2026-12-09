@@ -11,7 +11,7 @@ const requests = async () => (await fetch(`${FAKE}/__requests`)).json()
 test.beforeAll(async () => {
   await fetch(`${FAKE}/__reset`, { method: 'POST' })
   sandbox = makeSandbox()
-  mrdash = await startMrdash(sandbox, FAKE, 0, { MRDASH_POLL_SECONDS: '1', MRDASH_FAST_POLL_SECONDS: '0.5' })
+  mrdash = await startMrdash(sandbox, FAKE, 0, { MRDASH_POLL_SECONDS: '1' })
 })
 test.afterAll(async () => {
   await mrdash?.stop()
@@ -26,7 +26,7 @@ test('a change in GitLab shows up live: the row lights up, an open panel and typ
   const row = page.locator('[data-testid=mr-row][data-ref="api!106"]')
   await expect(row).toBeVisible()
   await expect(page.getByTestId('live')).toHaveClass(/on/)
-  await expect(page.getByTestId('freshness')).toContainText(/updated \d+ s ago/)
+  await expect(page.getByTestId('freshness')).toContainText(/Checked \d+ s ago/)
   await row.locator('button.head').click()
   await row.getByLabel('Topic', { exact: true }).fill('half typed')
   const before = await requests()
@@ -37,10 +37,10 @@ test('a change in GitLab shows up live: the row lights up, an open panel and typ
   await expect(row.getByLabel('Topic', { exact: true })).toHaveValue('half typed') // no rebuild, no reload
   const after = await requests()
   expect(after.one - before.one).toBe(1) // only that MR was read again
-  expect(after.all - before.all).toBeLessThan(12) // a few light polls, never a full load
+  expect(after.all - before.all).toBeLessThan(12) // a few light checks, never a full load
 })
 
-test('a pipeline that moves on is caught by the fast check, without updatedAt', async ({ page, context }) => {
+test('a pipeline that moves on is caught by the check, without updatedAt', async ({ page, context }) => {
   await blockExternal(context)
   await page.goto(mrdash.url)
   const row = page.locator('[data-testid=mr-row][data-ref="api!104"]') // pipeline RUNNING
@@ -72,7 +72,7 @@ test('a second serve sees the first, says so and stops', async () => {
   expect(r.stdout).toContain(`already running on ${mrdash.url}`)
 })
 
-test('mrdash view uses the running serve: one light poll, no full load', async () => {
+test('mrdash view uses the running serve: one check, no full load', async () => {
   const { spawnSync } = await import('node:child_process')
   const { binary } = await import('../harness.mjs')
   const before = await requests()
@@ -80,5 +80,5 @@ test('mrdash view uses the running serve: one light poll, no full load', async (
   expect(r.status, r.stderr).toBe(0)
   expect(JSON.parse(r.stdout).map((m) => m.ref)).toContain('api!106')
   const after = await requests()
-  expect(after.all - before.all).toBeLessThanOrEqual(3) // a poll (and maybe a re-read), never the ~20 of a full load
+  expect(after.all - before.all).toBeLessThanOrEqual(3) // a check (and maybe a re-read), never the ~20 of a full load
 })

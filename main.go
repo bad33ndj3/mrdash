@@ -361,26 +361,31 @@ func serve(store *Store, addr string, open bool) error {
 	sub, _ := fs.Sub(dist, "web/dist")
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(sub))
-	// ?refresh=1: a full load. ?poll=1 (Refresh button, CLI): one sweep first, the poll that compares
-	// every open MR, so a click also catches what updatedAt misses (a resolved thread, merge status
-	// after another merge, a pipeline that finished). Otherwise
-	// the current snapshot at once, no GitLab call: a page that opens /api/events kicks the poller,
-	// and the stream says when newer data is in.
+	// GET /api/data answers the current snapshot at once, with its sync status; no GitLab call.
+	// ?poll=1 (Refresh button, mrdash view) first waits for a check that starts after the request:
+	// every open MR compared with GitLab. ?refresh=1 (Full refresh) first waits for a full load.
+	// A failed check or load still answers the data it has; sync says what failed.
 	mux.HandleFunc("GET /api/data", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if q.Has("refresh") {
-			snap, err := store.Get(true)
-			reply(w, snap, err)
+		var err error
+		switch {
+		case q.Has("refresh"):
+			err = store.Wait(r.Context(), laneFull, true)
+		case q.Has("poll"):
+			err = store.Wait(r.Context(), laneCheck, true)
+		}
+		if r.Context().Err() != nil {
 			return
 		}
-		snap, err := store.Get(false)
-		if err == nil && !store.loading() && q.Has("poll") {
-			if _, perr := store.Poll(interactive(r.Context()), pollSweep); perr != nil {
-				store.warn(perr)
-			}
-			snap, err = store.Get(false)
+		snap, gerr := store.Get(false)
+		if gerr != nil {
+			reply(w, nil, errors.Join(err, gerr))
+			return
 		}
-		reply(w, snap, err)
+		out := *snap
+		st := store.Status()
+		out.Sync = &st
+		reply(w, &out, nil)
 	})
 	mux.HandleFunc("GET /api/events", serveEvents(store))
 	mux.HandleFunc("GET /api/copy", func(w http.ResponseWriter, r *http.Request) {

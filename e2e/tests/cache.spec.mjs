@@ -41,14 +41,16 @@ test.afterAll(async () => {
   expect(called, 'mrdash called glab').toBeFalsy()
 })
 
-test('first answer comes from the cache (stale), then fresh data replaces it', async ({ request }) => {
+test('first answer comes from the cache, then a check replaces it', async ({ request }) => {
   const first = await (await request.get(`${mrdash.url}/api/data`)).json()
-  expect(first.stale).toBe(true)
   expect(first.partial).toBe(false)
   expect(first.mrs['api!999'].title).toBe('From the cache')
-  expect(Date.now() - Date.parse(first.generatedAt)).toBeGreaterThan(3000e3) // still the old fetch time
+  expect(Date.now() - Date.parse(first.generatedAt)).toBeGreaterThan(3000e3) // still the old check time
+  expect(first.sync.checkedAt).toBe(first.generatedAt)
 
-  await expect.poll(async () => (await (await request.get(`${mrdash.url}/api/data`)).json()).stale, { timeout: 15000 }).toBe(false)
+  // Refresh (or a page that opens) checks GitLab; this one has too many changes, so it loads in full.
+  const checked = await (await request.get(`${mrdash.url}/api/data?poll=1`)).json()
+  expect(checked.sync.checking ?? '').toBe('')
   const fresh = await (await request.get(`${mrdash.url}/api/data`)).json()
   expect(fresh.partial).toBe(false)
   expect(fresh.mrs['api!999']).toBeUndefined()

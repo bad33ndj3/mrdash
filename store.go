@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-
 // splitList splits a comma-separated env value, dropping blanks and spaces.
 func splitList(v string) []string {
 	var out []string
@@ -25,90 +24,93 @@ func splitList(v string) []string {
 }
 
 type Snapshot struct {
-	Me          string          `json:"me"`
-	GeneratedAt string          `json:"generatedAt"` // when the data was fetched; for a cached snapshot, that was earlier
+	Me string `json:"me"`
+	// GeneratedAt: every open MR matched GitLab at this time (the last check or full load that
+	// worked). For a snapshot from the disk cache, that was earlier.
+	GeneratedAt string          `json:"generatedAt"`
+	LoadedAt    string          `json:"loadedAt"` // start of the full load this snapshot comes from
 	Projects    []string        `json:"projects"`
 	MergedDays  int             `json:"mergedDays"`
 	MRs         map[string]*MR  `json:"mrs"`
 	Users       map[string]User `json:"users"`
 	Views       Views           `json:"views"`
 	Warnings    []string        `json:"warnings"`
-	// Stale: read from the disk cache; a refresh is running or about to start.
-	Stale bool `json:"stale"`
 	// Partial: only the open MRs are in; topics, history, threads and merged MRs follow.
 	Partial bool `json:"partial"`
+	// Sync: what runs now and how the last check and full load went. Only in /api/data answers.
+	Sync *SyncStatus `json:"sync,omitempty"`
 }
 
 // Loader reads a snapshot from GitLab. It calls publish once with a Partial snapshot as soon as
 // the open MRs are in, and returns the full one. Tests replace it.
-type Loader func(cfg Config, publish func(*Snapshot)) (*Snapshot, error)
+type Loader func(ctx context.Context, cfg Config, publish func(*Snapshot)) (*Snapshot, error)
 
 type Store struct {
 	cfg       Config
-	cachePath string // "" means the default (see cachePath())
-	loader    Loader // nil means load
+	cachePath string                                             // "" means the default (see cachePath())
+	loader    Loader                                             // nil means load
+	checker   func(ctx context.Context, started time.Time) error // nil means s.check; tests replace it
 
 	mu         sync.Mutex
 	snap       *Snapshot
 	cacheTried bool
-	running    int       // loads in flight (background and forced)
-	refreshing bool      // a background refresh is in flight
-	lastTry    time.Time // start of the last load; the ttl counts from here
-	lastErr    error
-	gen        int                     // number of the newest load started
-	installed  int                     // number of the load whose snapshot is in s.snap
-	touched    map[string]time.Time    // refs re-read by Fresh; a load that started earlier must not overwrite them
-	changed    chan struct{}           // closed (and replaced) whenever s.snap or s.running changes
+	checks     lane                    // see sync.go
+	full       lane                    // see sync.go
+	touched    map[string]time.Time    // refs re-read on their own (Fresh, a check), with the time of the read
+	changed    chan struct{}           // closed (and replaced) whenever s.snap or a lane changes
 	subs       map[chan event]struct{} // pages listening on /api/events
-	live       bool                    // serve: the poller keeps the data fresh, Get never starts a full load by age
-	poll       pollState
+	live       bool                    // serve: the poller keeps the data fresh, Get never loads by age
 }
 
+// ttl: without serve (the CLI), a snapshot older than this is read again in the background.
 const ttl = 60 * time.Second
 
 // Get returns the newest snapshot without waiting for GitLab: the memory one, else the disk
-// cache (Stale), else the partial one of the load that is running. Only the very first call
-// without any cache waits, until the open MRs are in. A snapshot older than ttl is refreshed in
-// the background. force waits for a full, fresh load.
+// cache, else the partial one of the full load that runs. Only the very first call without any
+// cache waits, until the open MRs are in. force waits for a full load (one that runs counts).
 func (s *Store) Get(force bool) (*Snapshot, error) {
 	if force {
-		return s.runLoad()
+		if err := s.Wait(context.Background(), laneFull, true); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.snap, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.snap == nil && !s.cacheTried {
 		s.cacheTried = true
 		if c, ok := readCache(s.cacheFile(), s.cfg, knownUser()); ok {
-			c.Stale = true
 			applyTopics(c, false)
 			c.Views = buildViews(c)
 			s.snap = c
-			// The poller catches up from the cache time; a cache older than a full period loads in full.
-			if at, err := time.Parse(time.RFC3339, c.GeneratedAt); s.live && (err != nil || time.Since(at) > fullEvery) {
-				s.startRefreshLocked()
-			}
 		}
 	}
-	if s.snap != nil && (s.live || time.Since(s.lastTry) <= ttl) {
-		return s.snap, nil
+	if s.snap == nil || (!s.live && !s.full.running && time.Since(s.full.lastStart) > ttl) {
+		s.requestLocked(laneFull, false)
 	}
-	s.startRefreshLocked()
 	for s.snap == nil {
-		if s.running == 0 {
-			if s.lastErr == nil {
-				return nil, errors.New("no data")
+		if !s.full.active {
+			if s.full.err != nil {
+				return nil, s.full.err
 			}
-			return nil, s.lastErr
+			return nil, errors.New("no data")
 		}
-		if s.changed == nil {
-			s.changed = make(chan struct{})
-		}
-		ch := s.changed
-		s.mu.Unlock()
-		<-ch
-		s.mu.Lock()
+		s.waitLocked()
 	}
 	return s.snap, nil
+}
+
+// waitLocked waits until s.snap or a lane changes. It unlocks s.mu meanwhile.
+func (s *Store) waitLocked() {
+	if s.changed == nil {
+		s.changed = make(chan struct{})
+	}
+	ch := s.changed
+	s.mu.Unlock()
+	<-ch
+	s.mu.Lock()
 }
 
 func (s *Store) cacheFile() string {
@@ -118,135 +120,35 @@ func (s *Store) cacheFile() string {
 	return cachePath()
 }
 
-func (s *Store) broadcastLocked() {
-	if s.changed != nil {
-		close(s.changed)
-		s.changed = nil
+// touchLocked records that ref was re-read on its own at the given time.
+func (s *Store) touchLocked(ref string, at time.Time) {
+	if s.touched == nil {
+		s.touched = map[string]time.Time{}
+	}
+	if at.After(s.touched[ref]) {
+		s.touched[ref] = at
 	}
 }
 
-// installedLocked tells the pages about a snapshot that a load put in place.
-func (s *Store) installedLocked() { s.notifyLocked(nil) }
-
-// startRefreshLocked starts one background load; lastTry and running are set before it returns,
-// so callers that wait on the first snapshot cannot miss it.
-func (s *Store) startRefreshLocked() {
-	if s.refreshing {
+// keepNewerLocked carries what was re-read after a full load started over into its snapshot next:
+// the load may have read those MRs before the change that Fresh or a check saw. The checked time
+// stays the newest: a check during the load compared every open MR, and re-read what differed.
+func (s *Store) keepNewerLocked(next *Snapshot, started time.Time) {
+	if s.snap == nil {
 		return
 	}
-	s.refreshing = true
-	s.lastTry = time.Now() // not retried before ttl, also after a failure
-	s.running++
-	run := s.beginLocked()
-	go func() {
-		s.landed(run, s.doLoad(run))
-		s.mu.Lock()
-		s.refreshing = false
-		s.mu.Unlock()
-	}()
-}
-
-func (s *Store) beginLocked() (g loadRun) {
-	s.gen++
-	return loadRun{gen: s.gen, started: time.Now()}
-}
-
-type loadRun struct {
-	gen     int
-	started time.Time
-}
-
-type loadResult struct {
-	snap *Snapshot
-	err  error
-}
-
-// runLoad is the forced path: its own load, waited for, newer than any load that started before.
-func (s *Store) runLoad() (*Snapshot, error) {
-	s.mu.Lock()
-	s.lastTry = time.Now()
-	s.running++
-	run := s.beginLocked()
-	s.mu.Unlock()
-	return s.landed(run, s.doLoad(run))
-}
-
-func (s *Store) doLoad(run loadRun) loadResult {
-	loader := s.loader
-	if loader == nil {
-		loader = load
-	}
-	snap, err := loader(s.cfg, func(p *Snapshot) { s.install(p, run) })
-	return loadResult{snap, err}
-}
-
-// landed installs the full snapshot (or records the failure) and writes the disk cache.
-func (s *Store) landed(run loadRun, r loadResult) (*Snapshot, error) {
-	s.mu.Lock()
-	s.running--
-	var snap, toCache *Snapshot
-	err := r.err
-	if err != nil {
-		s.lastErr = err
-		if s.snap != nil && run.gen >= s.installed {
-			// Keep showing the old data, and say why it is not refreshing.
-			next := *s.snap
-			next.Warnings = append(slices.DeleteFunc(slices.Clone(next.Warnings), func(w string) bool { return strings.HasPrefix(w, warnRefresh) }), warnRefresh+err.Error())
-			s.snap = &next
-		}
-	} else {
-		snap = s.snap
-		if s.installLocked(r.snap, run) {
-			snap, toCache = s.snap, s.snap
-		}
-	}
-	s.broadcastLocked()
-	s.mu.Unlock()
-	if toCache != nil {
-		if err := writeCache(s.cacheFile(), toCache); err != nil && timingOn() {
-			fmt.Fprintln(os.Stderr, "writing cache failed:", err)
-		}
-	}
-	return snap, err
-}
-
-const warnRefresh = "Refresh failed: "
-
-func (s *Store) install(snap *Snapshot, run loadRun) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.installLocked(snap, run)
-	s.broadcastLocked()
-}
-
-// installLocked puts snap in place unless a newer load already did. A partial snapshot only
-// goes in when there is nothing at all: the disk cache is richer (topics, threads) than it.
-func (s *Store) installLocked(snap *Snapshot, run loadRun) bool {
-	if run.gen < s.installed || (snap.Partial && s.snap != nil) {
-		return false
-	}
-	if !snap.Partial {
-		s.keepFreshLocked(snap, run.started)
-		s.lastErr = nil
-	}
-	s.snap, s.installed = snap, run.gen
-	s.installedLocked()
-	return true
-}
-
-// keepFreshLocked carries MRs that Fresh re-read after this load started over into next: the
-// load may have read them before the write that Fresh saw.
-func (s *Store) keepFreshLocked(next *Snapshot, started time.Time) {
 	changed := false
 	for ref, at := range s.touched {
 		if !at.After(started) {
 			delete(s.touched, ref)
 			continue
 		}
-		if m, ok := s.snap.MRs[ref]; s.snap != nil && ok {
+		if m, ok := s.snap.MRs[ref]; ok {
 			next.MRs[ref] = m
-			changed = true
+		} else {
+			delete(next.MRs, ref)
 		}
+		changed = true
 	}
 	if changed {
 		for k, u := range s.snap.Users {
@@ -255,6 +157,9 @@ func (s *Store) keepFreshLocked(next *Snapshot, started time.Time) {
 			}
 		}
 		next.Views = buildViews(next)
+	}
+	if !s.snap.Partial {
+		next.GeneratedAt = laterTime(next.GeneratedAt, s.snap.GeneratedAt)
 	}
 }
 
@@ -274,6 +179,7 @@ func (s *Store) fresh(ref string, threads bool) (*Snapshot, *MR, error) {
 		return nil, nil, err
 	}
 	ctx := interactive(context.Background())
+	at := time.Now()
 	g, err := fetchOne(ctx, old.Project, old.IID)
 	if err != nil {
 		return nil, nil, err
@@ -300,11 +206,8 @@ func (s *Store) fresh(ref string, threads bool) (*Snapshot, *MR, error) {
 	next.MRs[m.Ref] = &m
 	next.Views = buildViews(&next)
 	s.snap = &next
-	if s.touched == nil {
-		s.touched = map[string]time.Time{}
-	}
-	s.touched[m.Ref] = time.Now()
-	s.notifyLocked([]string{m.Ref})
+	s.touchLocked(m.Ref, at)
+	s.notifyLocked([]string{m.Ref}, true)
 	return &next, &m, nil
 }
 
@@ -370,7 +273,7 @@ func mergedWindows(now time.Time, days, n int) [][2]any {
 // load runs in two phases. Phase 1 reads the open MRs of all projects and publishes a Partial
 // snapshot (statuses and views work without notes). Phase 2 reads notes, open threads and the
 // merged MRs, all in parallel, and returns the full snapshot.
-func load(cfg Config, publish func(*Snapshot)) (*Snapshot, error) {
+func load(ctx context.Context, cfg Config, publish func(*Snapshot)) (*Snapshot, error) {
 	if len(cfg.Projects) == 0 {
 		return nil, errNoProjects
 	}
@@ -401,7 +304,7 @@ func load(cfg Config, publish func(*Snapshot)) (*Snapshot, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r.open, r.err = fetchOpen(p, run)
+			r.open, r.err = fetchOpen(ctx, p, run)
 		}()
 	}
 	wg.Wait()
@@ -422,7 +325,7 @@ func load(cfg Config, publish func(*Snapshot)) (*Snapshot, error) {
 	}
 
 	for _, r := range results {
-		fetchRest(cfg, r, run, &wg)
+		fetchRest(ctx, cfg, r, run, &wg)
 	}
 	wg.Wait()
 	full, err := assemble(cfg, me, when, results, false)
@@ -433,10 +336,10 @@ func load(cfg Config, publish func(*Snapshot)) (*Snapshot, error) {
 }
 
 // fetchOpen lists the open MRs (light), then reads their full fields in parallel chunks.
-func fetchOpen(project string, run func(string, func())) ([]gqlMR, error) {
+func fetchOpen(ctx context.Context, project string, run func(string, func())) ([]gqlMR, error) {
 	var list []gqlMR
 	var err error
-	run("open-list "+shortName(project), func() { list, err = fetchMRs(project, openIIDsQuery, 100, nil) })
+	run("open-list "+shortName(project), func() { list, err = fetchMRs(ctx, project, openIIDsQuery, 100, nil) })
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +357,7 @@ func fetchOpen(project string, run func(string, func())) ([]gqlMR, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			run(fmt.Sprintf("open-chunk %s %d/%d", shortName(project), i+1, len(chunks)), func() { out[i], errs[i] = fetchOpenChunk(project, c) })
+			run(fmt.Sprintf("open-chunk %s %d/%d", shortName(project), i+1, len(chunks)), func() { out[i], errs[i] = fetchOpenChunk(ctx, project, c) })
 		}()
 	}
 	wg.Wait()
@@ -462,7 +365,7 @@ func fetchOpen(project string, run func(string, func())) ([]gqlMR, error) {
 }
 
 // fetchRest starts the phase 2 queries of one project: notes, threads and merged windows.
-func fetchRest(cfg Config, r *projectData, run func(string, func()), wg *sync.WaitGroup) {
+func fetchRest(ctx context.Context, cfg Config, r *projectData, run func(string, func()), wg *sync.WaitGroup) {
 	var mu sync.Mutex
 	task := func(label string, f func() error) {
 		wg.Add(1)
@@ -479,7 +382,7 @@ func fetchRest(cfg Config, r *projectData, run func(string, func()), wg *sync.Wa
 	}
 	for i, w := range mergedWindows(time.Now(), cfg.MergedDays, mergedWindowCount) {
 		task(fmt.Sprintf("merged %d", i+1), func() error {
-			got, err := fetchMRs(r.project, mergedMRsQuery, 50, map[string]any{"since": w[0], "before": w[1]})
+			got, err := fetchMRs(ctx, r.project, mergedMRsQuery, 50, map[string]any{"since": w[0], "before": w[1]})
 			mu.Lock()
 			r.merged = append(r.merged, got...)
 			mu.Unlock()
@@ -501,7 +404,7 @@ func fetchRest(cfg Config, r *projectData, run func(string, func()), wg *sync.Wa
 	}
 	for chunk := range slices.Chunk(iids, 25) {
 		task("notes", func() error {
-			notes, err := fetchNotes(r.project, chunk)
+			notes, err := fetchNotes(ctx, r.project, chunk)
 			mu.Lock()
 			maps.Copy(r.notes, notes)
 			mu.Unlock()
@@ -510,7 +413,7 @@ func fetchRest(cfg Config, r *projectData, run func(string, func()), wg *sync.Wa
 	}
 	for chunk := range slices.Chunk(threadIIDs, 10) { // 10 iids per call fits GitLab's complexity limit
 		task("threads", func() error {
-			th, err := fetchThreads(context.Background(), r.project, chunk)
+			th, err := fetchThreads(ctx, r.project, chunk)
 			mu.Lock()
 			maps.Copy(r.threads, th)
 			mu.Unlock()
@@ -521,7 +424,7 @@ func fetchRest(cfg Config, r *projectData, run func(string, func()), wg *sync.Wa
 
 // assemble builds a snapshot from what was read so far. partial: only the open MRs.
 func assemble(cfg Config, me, when string, results []*projectData, partial bool) (*Snapshot, error) {
-	snap := &Snapshot{Me: me, GeneratedAt: when, Projects: cfg.Projects, MergedDays: cfg.MergedDays, Partial: partial,
+	snap := &Snapshot{Me: me, GeneratedAt: when, LoadedAt: when, Projects: cfg.Projects, MergedDays: cfg.MergedDays, Partial: partial,
 		MRs: map[string]*MR{}, Users: map[string]User{}, Warnings: []string{}}
 	for _, r := range results {
 		if r.err != nil {

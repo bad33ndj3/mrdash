@@ -296,14 +296,14 @@ func fetchThreads(ctx context.Context, project string, iids []string) (map[strin
 // fetchMRs pages through a project's MRs, first MRs per page. On a GitLab timeout the same page
 // is asked again after a short wait with half the size (never below minPage); the smaller size
 // stays for the rest of the list. At minPage one more plain retry, then it gives up.
-func fetchMRs(project, query string, first int, vars map[string]any) ([]gqlMR, error) {
+func fetchMRs(ctx context.Context, project, query string, first int, vars map[string]any) ([]gqlMR, error) {
 	var all []gqlMR
 	var after any
 	for {
 		v := map[string]any{"p": project, "after": after, "first": first}
 		maps.Copy(v, vars)
 		var page mrPage
-		err := gql(context.Background(), query, v, &page)
+		err := gql(ctx, query, v, &page)
 		if isOverloaded(err) && first > minPage {
 			backoff()
 			first = max(first/2, minPage)
@@ -311,7 +311,7 @@ func fetchMRs(project, query string, first int, vars map[string]any) ([]gqlMR, e
 		}
 		if isOverloaded(err) {
 			backoff()
-			err = gql(context.Background(), query, v, &page)
+			err = gql(ctx, query, v, &page)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", project, err)
@@ -326,11 +326,11 @@ func fetchMRs(project, query string, first int, vars map[string]any) ([]gqlMR, e
 }
 
 // fetchOpenChunk reads the full fields of at most openChunk open MRs.
-func fetchOpenChunk(project string, iids []string) ([]gqlMR, error) {
+func fetchOpenChunk(ctx context.Context, project string, iids []string) ([]gqlMR, error) {
 	var out []gqlMR
 	err := splitRetry(iids, func(c []string) error {
 		var page mrPage
-		if err := gql(context.Background(), openByIIDsQuery, map[string]any{"p": project, "iids": c, "n": len(c)}, &page); err != nil {
+		if err := gql(ctx, openByIIDsQuery, map[string]any{"p": project, "iids": c, "n": len(c)}, &page); err != nil {
 			return fmt.Errorf("%s: %w", project, err)
 		}
 		out = append(out, page.Project.MergeRequests.Nodes...)
@@ -339,11 +339,11 @@ func fetchOpenChunk(project string, iids []string) ([]gqlMR, error) {
 	return out, err
 }
 
-func fetchNotes(project string, iids []string) (map[string][]gqlNote, error) {
+func fetchNotes(ctx context.Context, project string, iids []string) (map[string][]gqlNote, error) {
 	out := map[string][]gqlNote{}
 	err := splitRetry(iids, func(c []string) error {
 		var page mrPage
-		if err := gql(context.Background(), notesQuery, map[string]any{"p": project, "iids": c}, &page); err != nil {
+		if err := gql(ctx, notesQuery, map[string]any{"p": project, "iids": c}, &page); err != nil {
 			return fmt.Errorf("%s notes: %w", project, err)
 		}
 		for _, mr := range page.Project.MergeRequests.Nodes {

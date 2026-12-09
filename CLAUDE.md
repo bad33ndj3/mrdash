@@ -46,9 +46,10 @@ limit.go   every GitLab request waits its turn in a token bucket shared by all m
 store.go   load() in two phases (max 8 requests at once): open MRs first (iid list, then fields in
            chunks of 10) -> snapshot `partial: true`; then notes (25/batch), threads (10/batch) and
            merged MRs (MRDASH_MERGED_DAYS) -> full snapshot. Fresh(ref) re-reads one MR before every write.
-poll.go    serve only: incremental polls (changed 30 s, busy 10 s, sweep 5 min, full 1 h), only while a
-           page listens; diffPoll picks the MRs to re-read (updatedAt or fingerprint fpOf).
-events.go  GET /api/events (SSE): "snapshot changed" + refs; the page then reads /api/data.
+sync.go    two lanes, one job each, side by side: check (check.go, every open MR's fingerprint, 30 s) and
+           full (load, 1 h). A click waits for a check that starts after it; full loads coalesce. Only while a
+           page listens; diffCheck picks the MRs to re-read (fingerprint fpOf). SyncStatus says what runs.
+events.go  GET /api/events (SSE): sync status on every change, data: true + refs when the snapshot changed.
 lock.go    one serve per user ($XDG_STATE_HOME/mrdash/serve.lock); CLI view/copy ask it (cliSnapshot).
 config.go  config.toml < MRDASH_* env < flags; Source per key; mrdash init / mrdash config.
 cache.go   last full snapshot in $XDG_CACHE_HOME/mrdash/snapshot.json: served at start as `stale: true`.

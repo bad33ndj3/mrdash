@@ -440,7 +440,7 @@ func (s *Store) doTopic(req ActionRequest) (*Plan, *MR, error) {
 	}
 	next.Views = buildViews(&next)
 	s.snap = &next
-	s.notifyLocked([]string{m.Ref})
+	s.notifyLocked([]string{m.Ref}, true)
 	return p, m, nil
 }
 

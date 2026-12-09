@@ -26,8 +26,8 @@ export const reviewLabel = {
   REMOVED: 'no longer a reviewer',
 }
 
-export function ago(iso) {
-  const s = (Date.now() - new Date(iso)) / 1000
+export function ago(iso, now = Date.now()) {
+  const s = (now - new Date(iso)) / 1000
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`
   if (s < 86400) return `${Math.round(s / 3600)} h`
   return `${Math.round(s / 86400)} d`
@@ -36,7 +36,7 @@ export function ago(iso) {
 // "12 s" under a minute, else like ago(): the live freshness in the header.
 export function agoShort(iso, now = Date.now()) {
   const s = (now - new Date(iso)) / 1000
-  return s < 60 ? `${Math.max(0, Math.round(s))} s` : ago(iso)
+  return s < 60 ? `${Math.max(0, Math.round(s))} s` : ago(iso, now)
 }
 
 export function when(iso) {

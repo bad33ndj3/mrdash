@@ -16,6 +16,7 @@
 //   POST /__pipeline?ref=<project path>!<iid>&status=<S>  the pipeline moves on (updatedAt stays)
 //   POST /__429?n=<n>     the next n GraphQL answers are HTTP 429
 //   POST /__delay?ms=<n>  every GraphQL and REST answer waits n ms (slow GitLab); /__reset sets it back to 0
+//   POST /__slow?ms=<n>   only the full-load queries wait n ms more (checks and single-MR reads stay fast)
 //   POST /__push?ref=<project path>!<iid>   a new commit: the MR's head sha changes
 //   GET  /avatars/x.png  a tiny PNG (any other /avatars/* is a 404)
 import http from 'node:http'
@@ -34,9 +35,10 @@ export async function startFake({ port = 0 } = {}) {
   let state
   let noteSeq = 1000
   let delay = 0
+  let slow = 0
   let tooMany = 0 // the next n GraphQL answers are HTTP 429
   let complexityLimit = 250 // GitLab's limit for the poll queries
-  const reset = () => { state = buildFixtures(base); state.requests = { all: 0, poll: 0, sweep: 0, one: 0 }; delay = 0; tooMany = 0; complexityLimit = 250 }
+  const reset = () => { state = buildFixtures(base); state.requests = { all: 0, poll: 0, sweep: 0, one: 0 }; delay = 0; slow = 0; tooMany = 0; complexityLimit = 250 }
 
   const user = (u) => state.users[u] ?? (state.users[u] = { username: u, name: u, avatarUrl: null })
   const find = (project, iid) => state.mrs.find((m) => m.project === project && m.iid === String(iid))
@@ -260,6 +262,7 @@ export async function startFake({ port = 0 } = {}) {
       if (path === '/__touch') { m.title = q.get('title') ?? m.title; m.updatedAt = now() } else m.pipeline = q.get('status') // a pipeline never bumps updatedAt
       return json(res, 200, { ok: true })
     }
+    if (req.method === 'POST' && path === '/__slow') { slow = Number(new URL(req.url, 'http://x').searchParams.get('ms')) || 0; return json(res, 200, { slow }) }
     if (req.method === 'POST' && path === '/__delay') { delay = Number(new URL(req.url, 'http://x').searchParams.get('ms')) || 0; return json(res, 200, { delay }) }
     if (req.method === 'POST' && path === '/__push') {
       const [project, iid] = new URL(req.url, 'http://x').searchParams.get('ref').split('!')
@@ -277,7 +280,10 @@ export async function startFake({ port = 0 } = {}) {
     if (req.method === 'POST' && path === '/graphql') {
       let raw = ''
       req.on('data', (c) => (raw += c))
-      req.on('end', () => setTimeout(() => {
+      req.on('end', () => {
+        let light = true
+        try { const q = JSON.parse(raw).query; light = q.includes('mergeRequest(iid:') || /p\d+: project/.test(q) } catch {}
+        setTimeout(() => {
         state.requests.all++
         if (tooMany > 0) { tooMany--; return json(res, 429, { message: '429 Too Many Requests' }) }
         try {
@@ -286,7 +292,8 @@ export async function startFake({ port = 0 } = {}) {
         } catch (e) {
           json(res, 200, { errors: [{ message: e.message }] })
         }
-      }, delay))
+        }, delay + (light ? 0 : slow))
+      })
       return
     }
     res.writeHead(404); res.end()

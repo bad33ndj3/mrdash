@@ -49,17 +49,14 @@ Settings: see [configuration.md](configuration.md).
 ./mrdash serve --open          # http://127.0.0.1:7420; visible at once from the cache, then live
 ```
 
-The page is live: while a tab is open, `serve` asks GitLab for changes and pushes them to the page (server-sent events on `/api/events`). Changed rows light up softly; nothing jumps and an open panel stays open. The header shows "updated 12 s ago" and a green dot while live. A hidden tab stops the polling; coming back polls at once. "Refresh" checks for changes now (~1.5 s); "Full refresh" reads everything again (~13 s).
+The page is live: while a tab is open, `serve` asks GitLab for changes and pushes them to the page (server-sent events on `/api/events`). Changed rows light up softly; nothing jumps and an open panel stays open. The header shows what the server does: "Checked 12 s ago" (amber when older than 2 minutes), "Checking GitLab…", "Check failed" (the error as tooltip) or "Offline" when the page lost `serve`; "· reloading all…" while a full load runs beside it. A hidden tab stops the polling; coming back checks at once. "Refresh" compares every open MR with GitLab now (a few seconds) and never waits for a full load; "Full refresh" reads everything again, also merged MRs (about a minute; a second click joins the one that runs).
 
-What `serve` asks GitLab, one request each, all projects in one query:
-- every 30 s: which MRs changed since the last time (~0.7 s); only those are read again in full;
-- every 10 s: MRs with a running pipeline or in the merge train (a pipeline does not change `updatedAt`);
-- GitLab allows 250 complexity points per query; a project costs 14 (changed), 74 (running pipelines) or 43 (all open MRs), so mrdash puts at most 15, 3 or 5 projects in one request, and halves that when GitLab still refuses;
-- every 5 min: a fingerprint of every open MR (~4-5 s), for what `updatedAt` misses;
-- every hour: a full load, which also refreshes the merged MRs.
-That is about 8 requests a minute while a tab is open, and none while no tab is open.
+What `serve` asks GitLab while a tab is open (none while no tab is open):
+- every 30 s, a check: a fingerprint of every open MR (also what does not change `updatedAt`: a pipeline, merge status, a resolved thread), then only the MRs that differ are read again in full. GitLab allows 250 complexity points per query and a project costs 43, so one request covers 5 projects (halved when GitLab still refuses). Up to 40 changed MRs stay a check; more is a full load;
+- every hour, a full load, which also refreshes the merged MRs. It runs beside the checks, never instead of them.
+That is about 2 requests a minute per 5 projects, plus the MRs that changed.
 
-Only one `serve` runs per user: a second one says `already running on …` and stops (lock in `$XDG_STATE_HOME/mrdash/serve.lock`). `mrdash view` and `mrdash copy` ask the running `serve` (one light poll) instead of loading everything themselves. All mrdash processes of a user share one rate limit on GitLab: 30 requests a minute with a burst of 60 (a full load needs ~45), and back off on HTTP 429 (1 s up to 64 s). Background polls and loads leave the last 15 tokens for clicks, so an action never queues behind them. `MRDASH_RATE_PER_MIN`, `MRDASH_RATE_BURST` and `MRDASH_RATE_RESERVE` change it; a rate of `0` turns it off.
+Only one `serve` runs per user: a second one says `already running on …` and stops (lock in `$XDG_STATE_HOME/mrdash/serve.lock`). `mrdash view` and `mrdash copy` ask the running `serve` (one check) instead of loading everything themselves. All mrdash processes of a user share one rate limit on GitLab: 30 requests a minute with a burst of 60 (a full load needs ~45), and back off on HTTP 429 (1 s up to 64 s). Background polls and loads leave the last 15 tokens for clicks, so an action never queues behind them. `MRDASH_RATE_PER_MIN`, `MRDASH_RATE_BURST` and `MRDASH_RATE_RESERVE` change it; a rate of `0` turns it off.
 
 My MRs and To review are sorted by what needs doing now: ready to merge first, drafts and merged MRs last.
 Tabs: My MRs, To review, By person, By topic, Up for grabs, Audit log. Click an MR open for groups, reviewers, topic and history. In By person, "Copy" copies all open MRs of that person as text (by status, with link and title) to the clipboard.

@@ -8,7 +8,8 @@
   import { work, flash } from './work.svelte.js'
   import { actionLabel, change } from './threads.js'
   import { matches } from './filter.js'
-  import { api, ago, agoShort, countLabel, statusOrder, actionOrder, tone, reviewLabel, cleanTitle, session, withNames, safeUrl } from './lib.js'
+  import { freshness } from './sync.js'
+  import { api, ago, countLabel, statusOrder, actionOrder, tone, reviewLabel, cleanTitle, session, withNames, safeUrl } from './lib.js'
   import { groupMRs, toggled } from './group.js'
   import ActionBar from './ActionBar.svelte'
   import { sel, clear } from './selection.svelte.js'
@@ -59,7 +60,8 @@
     }
   }
 
-  // mode: '' the current snapshot, 'poll' check GitLab for changes now, 'refresh' a full load.
+  // mode: '' the current snapshot (local, no GitLab call); 'poll' first waits for a check of every
+  // open MR that starts after the click; 'refresh' first waits for a full load.
   async function load(mode = '') {
     if (mode) loading = mode
     try {
@@ -67,6 +69,7 @@
       session.me = s.me
       for (const r of Object.keys(work)) if (snap?.mrs[r]) s.mrs[r] = snap.mrs[r] // a write in flight keeps its row
       snap = s
+      sync = s.sync
       error = ''
     } catch (e) {
       error = e.message
@@ -75,21 +78,24 @@
   }
   load()
 
-  // Live: the server pushes "something changed" (SSE); the page then reads /api/data, which is local.
-  // A hidden tab closes the stream, so the server stops asking GitLab; coming back polls at once.
-  // checking: the stream (re)opened, which makes the server compare every open MR with GitLab;
-  // until its first message the page says so, instead of an old "updated 20 min ago" alone.
-  let live = $state(false)
-  let checking = $state(false)
+  // Live: the server pushes every change of its sync status, and "data changed" with the refs
+  // (SSE); the page then reads /api/data, which is local. The header shows only what the server
+  // says (see sync.js). A hidden tab closes the stream, so the server stops asking GitLab; coming
+  // back makes it check every open MR at once, and its first message says so.
+  let live = $state(true) // false only after the stream failed: no "Offline" flash while it opens
+  let sync = $state(null)
   let es
   function connect() {
     if (es || document.hidden) return
+    live = true
     es = new EventSource('/api/events')
-    es.onopen = () => { live = true; checking = true }
-    es.onerror = () => { live = false; checking = false }
+    es.onopen = () => { live = true }
+    es.onerror = () => { live = false }
     es.onmessage = (e) => {
-      checking = false
+      live = true
       const ev = JSON.parse(e.data)
+      sync = ev.sync
+      if (!ev.data) return
       load().then(() => {
         for (const r of ev.changed || []) flash[r] = true
         setTimeout(() => { for (const r of ev.changed || []) delete flash[r] }, 2500)
@@ -99,8 +105,6 @@
   function disconnect() {
     es?.close()
     es = null
-    live = false
-    checking = false
   }
   connect()
   document.addEventListener('visibilitychange', () => (document.hidden ? disconnect() : connect()))
@@ -256,10 +260,13 @@
       </button>
     {/each}
     <span class="sync">
-      <span class="live" class:on={live} data-testid="live" title={live ? 'Live: changes show up by themselves' : 'Not live: use Refresh'}></span>
-      {#if snap}<span data-testid="freshness">updated {agoShort(snap.generatedAt, now)} ago{#if snap.stale || snap.partial}<span class="busy"> · refreshing…</span>{:else if checking && now - new Date(snap.generatedAt) > 5000}<span class="busy" data-testid="checking"> · checking GitLab…</span>{/if}</span>{/if}
-      <button onclick={() => load('poll')} disabled={!!loading} title="Check GitLab for changes now">{loading === 'poll' ? 'Checking…' : 'Refresh'}</button>
-      <button class="link" onclick={() => load('refresh')} disabled={!!loading} title="Read everything again, also merged MRs (slow)" data-testid="full-refresh">{loading === 'refresh' ? 'Loading…' : 'Full refresh'}</button>
+      {#if snap}
+        {@const f = freshness(sync, { live, partial: snap.partial, clicked: loading === 'poll', now })}
+        <span class="live" class:on={live && f.tone !== 'bad'} class:busy={f.tone === 'busy'} data-testid="live" aria-hidden="true"></span>
+        <span class="fresh {f.tone}" data-testid="freshness" title={f.title}>{f.text}{#if f.extra}<span class="extra {f.extraTone}" data-testid="freshness-extra"> · {f.extra}</span>{/if}</span>
+      {/if}
+      <button onclick={() => load('poll')} disabled={loading === 'poll'} title="Compare every open MR with GitLab now (a few seconds)">{loading === 'poll' ? 'Checking…' : 'Refresh'}</button>
+      <button class="link" onclick={() => load('refresh')} disabled={loading === 'refresh' || !!sync?.loading} title="Read everything again, also merged MRs and history (about a minute)" data-testid="full-refresh">{loading === 'refresh' || sync?.loading ? 'Reloading…' : 'Full refresh'}</button>
     </span>
   </nav>
 </header>
@@ -516,8 +523,13 @@
   nav > button.active { color: var(--ink); border-bottom-color: var(--ink); }
   .n { margin-left: 6px; font: 500 13px var(--body); opacity: .7; }
   .busy { color: var(--rail); }
-  .live { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); flex: none; }
+  .live { width: 8px; height: 8px; border-radius: 50%; background: var(--stop); flex: none; }
   .live.on { background: var(--go); }
+  .live.on.busy { background: var(--rail); animation: beat 1.2s ease-in-out infinite; }
+  @keyframes beat { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .live.on.busy { animation: none; } }
+  .fresh.late { color: var(--wait); }
+  .fresh.bad, .extra.bad { color: var(--stop); }
   .sync .link { border: 0; background: transparent; color: var(--ink-soft); text-decoration: underline; padding: 4px 2px; }
   .sync { margin-left: auto; display: flex; gap: 10px; align-items: center; color: var(--ink-soft); font-size: 13px; white-space: nowrap; padding-left: 16px; }
 

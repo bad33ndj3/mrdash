@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -66,7 +67,7 @@ func busyGitLab(t *testing.T, total, maxPage int, calls *atomic.Int32) {
 func TestFetchMRsHalvesPageOn503(t *testing.T) {
 	var calls atomic.Int32
 	busyGitLab(t, 86, 12, &calls)
-	got, err := fetchMRs("g/p", mergedMRsQuery, 50, nil)
+	got, err := fetchMRs(context.Background(), "g/p", mergedMRsQuery, 50, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestFetchNotesSplitsBatchOn503(t *testing.T) {
 	for i := range iids {
 		iids[i] = strconv.Itoa(i + 1)
 	}
-	got, err := fetchNotes("g/p", iids)
+	got, err := fetchNotes(context.Background(), "g/p", iids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestFetchNotesSplitsBatchOn503(t *testing.T) {
 func TestFetchMRsGivesUpAtMinimumPage(t *testing.T) {
 	var calls atomic.Int32
 	busyGitLab(t, 86, 0, &calls) // always 503
-	_, err := fetchMRs("g/p", mergedMRsQuery, 50, nil)
+	_, err := fetchMRs(context.Background(), "g/p", mergedMRsQuery, 50, nil)
 	if !isOverloaded(err) {
 		t.Fatalf("want a timeout error, got %v", err)
 	}

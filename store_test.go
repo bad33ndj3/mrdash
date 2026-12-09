@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -34,7 +35,7 @@ func TestStoreServesCacheThenReplacesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := make(chan struct{})
-	s := &Store{cfg: testCfg, cachePath: path, loader: func(Config, func(*Snapshot)) (*Snapshot, error) {
+	s := &Store{cfg: testCfg, cachePath: path, loader: func(context.Context, Config, func(*Snapshot)) (*Snapshot, error) {
 		<-release
 		return testSnap("vers"), nil
 	}}
@@ -43,15 +44,14 @@ func TestStoreServesCacheThenReplacesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if title(got) != "uit de cache" || !got.Stale {
-		t.Fatalf("eerste Get: titel %q stale %v; wil de cache met stale true", title(got), got.Stale)
+	if title(got) != "uit de cache" {
+		t.Fatalf("eerste Get: titel %q; wil de cache", title(got))
 	}
-	again, _ := s.Get(false) // the refresh is still blocked
-	if !again.Stale {
-		t.Error("tijdens het verversen moet de cache stale blijven")
+	if st := s.Status(); st.Loading == "" || st.CheckedAt != got.GeneratedAt {
+		t.Errorf("status tijdens het laden: %+v", st)
 	}
 	close(release)
-	eventually(t, "verse snapshot in geheugen", func() bool { g, _ := s.Get(false); return !g.Stale })
+	eventually(t, "verse snapshot in geheugen", func() bool { g, _ := s.Get(false); return title(g) == "vers" })
 	g, _ := s.Get(false)
 	if title(g) != "vers" || g.Partial {
 		t.Errorf("na verversen: titel %q partial %v", title(g), g.Partial)
@@ -65,7 +65,7 @@ func TestStoreServesCacheThenReplacesIt(t *testing.T) {
 
 func TestStoreFirstGetWaitsForPartialOnly(t *testing.T) {
 	release := make(chan struct{})
-	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(_ Config, publish func(*Snapshot)) (*Snapshot, error) {
+	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(_ context.Context, _ Config, publish func(*Snapshot)) (*Snapshot, error) {
 		publish(partialOf("deels"))
 		<-release
 		return testSnap("compleet"), nil
@@ -96,7 +96,7 @@ func TestStorePartialDoesNotReplaceCache(t *testing.T) {
 	writeCache(path, testSnap("uit de cache"))
 	release := make(chan struct{})
 	published := make(chan struct{})
-	s := &Store{cfg: testCfg, cachePath: path, loader: func(_ Config, publish func(*Snapshot)) (*Snapshot, error) {
+	s := &Store{cfg: testCfg, cachePath: path, loader: func(_ context.Context, _ Config, publish func(*Snapshot)) (*Snapshot, error) {
 		publish(partialOf("deels"))
 		close(published)
 		<-release
@@ -113,7 +113,7 @@ func TestStorePartialDoesNotReplaceCache(t *testing.T) {
 
 func TestStoreForceWaitsForFull(t *testing.T) {
 	var calls atomic.Int32
-	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(_ Config, publish func(*Snapshot)) (*Snapshot, error) {
+	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(_ context.Context, _ Config, publish func(*Snapshot)) (*Snapshot, error) {
 		n := calls.Add(1)
 		publish(partialOf("deels"))
 		time.Sleep(50 * time.Millisecond)
@@ -123,7 +123,7 @@ func TestStoreForceWaitsForFull(t *testing.T) {
 		return testSnap("tweede"), nil
 	}}
 	g, err := s.Get(true)
-	if err != nil || title(g) != "eerste" || g.Partial || g.Stale {
+	if err != nil || title(g) != "eerste" || g.Partial {
 		t.Fatalf("force gaf %v %v", g, err)
 	}
 	g, _ = s.Get(true)
@@ -132,53 +132,47 @@ func TestStoreForceWaitsForFull(t *testing.T) {
 	}
 }
 
-func TestStoreOlderLoadNeverOverwritesNewer(t *testing.T) {
-	slow, fast := make(chan struct{}), make(chan struct{})
+func TestStoreForceJoinsTheRunningFullLoad(t *testing.T) {
+	release := make(chan struct{})
 	var calls atomic.Int32
-	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(Config, func(*Snapshot)) (*Snapshot, error) {
-		if calls.Add(1) == 1 {
-			<-slow
-			return testSnap("oud"), nil
-		}
-		<-fast
-		return testSnap("nieuw"), nil
+	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(context.Context, Config, func(*Snapshot)) (*Snapshot, error) {
+		calls.Add(1)
+		<-release
+		return testSnap("vol"), nil
 	}}
-	go s.Get(false) // starts the slow background load
-	eventually(t, "trage load gestart", func() bool { return calls.Load() == 1 })
-	close(fast)
-	g, _ := s.Get(true)
-	if title(g) != "nieuw" {
+	s.Request(laneFull, false) // the hourly load
+	eventually(t, "load gestart", func() bool { return calls.Load() == 1 })
+	done := make(chan *Snapshot)
+	go func() { g, _ := s.Get(true); done <- g }() // Full refresh while it runs
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	if g := <-done; title(g) != "vol" {
 		t.Fatalf("force gaf %q", title(g))
 	}
-	close(slow)
-	time.Sleep(100 * time.Millisecond)
-	s.mu.Lock()
-	cur := title(s.snap)
-	s.mu.Unlock()
-	if cur != "nieuw" {
-		t.Errorf("oudere load overschreef de nieuwe: %q", cur)
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d full loads; Full refresh tijdens een load moet aansluiten, niet een tweede starten", n)
 	}
 }
 
 func TestStoreFailedRefreshKeepsSnapshotAndWarns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "snapshot.json")
 	writeCache(path, testSnap("uit de cache"))
-	s := &Store{cfg: testCfg, cachePath: path, loader: func(Config, func(*Snapshot)) (*Snapshot, error) {
+	s := &Store{cfg: testCfg, cachePath: path, loader: func(context.Context, Config, func(*Snapshot)) (*Snapshot, error) {
 		return nil, errors.New("glab stuk")
 	}}
 	s.Get(false)
-	eventually(t, "waarschuwing", func() bool { g, _ := s.Get(false); return len(g.Warnings) == 1 })
+	eventually(t, "fout in de status", func() bool { return s.Status().LoadError != "" })
 	g, err := s.Get(false)
-	if err != nil || title(g) != "uit de cache" || !g.Stale {
+	if err != nil || title(g) != "uit de cache" {
 		t.Errorf("oude data moet blijven: %v %v", g, err)
 	}
-	if g.Warnings[0] != warnRefresh+"glab stuk" {
-		t.Errorf("waarschuwing %q", g.Warnings[0])
+	if st := s.Status(); st.LoadError != "glab stuk" || st.ErrorAt == "" || st.Loading != "" {
+		t.Errorf("status %+v", st)
 	}
 }
 
 func TestStoreFirstLoadErrorIsReturned(t *testing.T) {
-	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(Config, func(*Snapshot)) (*Snapshot, error) {
+	s := &Store{cfg: testCfg, cachePath: filepath.Join(t.TempDir(), "snapshot.json"), loader: func(context.Context, Config, func(*Snapshot)) (*Snapshot, error) {
 		return nil, errors.New("glab login")
 	}}
 	if _, err := s.Get(false); err == nil || err.Error() != "glab login" {
@@ -192,14 +186,14 @@ func TestKeepFreshCarriesNewerMRsOver(t *testing.T) {
 	s.snap = testSnap("na schrijven") // what Fresh put in memory after `started`
 	s.touched["b!1"] = started.Add(time.Second)
 	next := testSnap("gelezen voor het schrijven")
-	s.keepFreshLocked(next, started)
+	s.keepNewerLocked(next, started)
 	if title(next) != "na schrijven" {
 		t.Errorf("Fresh-MR niet behouden: %q", title(next))
 	}
 	// A load that started after the write already has the data.
 	s.touched["b!1"] = started.Add(-time.Second)
 	next = testSnap("nieuwe load")
-	s.keepFreshLocked(next, started)
+	s.keepNewerLocked(next, started)
 	if title(next) != "nieuwe load" || len(s.touched) != 0 {
 		t.Errorf("oude touch moet vervallen: %q %v", title(next), s.touched)
 	}
@@ -229,6 +223,6 @@ func TestTimingRealGitLab(t *testing.T) {
 	}
 	start := time.Now()
 	cfg, _ := loadConfig()
-	_, err := load(cfg, func(*Snapshot) { t.Logf("partial na %v", time.Since(start).Round(time.Millisecond)) })
+	_, err := load(context.Background(), cfg, func(*Snapshot) { t.Logf("partial na %v", time.Since(start).Round(time.Millisecond)) })
 	t.Logf("volledig na %v, err=%v", time.Since(start).Round(time.Millisecond), err)
 }

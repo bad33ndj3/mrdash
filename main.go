@@ -361,7 +361,9 @@ func serve(store *Store, addr string, open bool) error {
 	sub, _ := fs.Sub(dist, "web/dist")
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServerFS(sub))
-	// ?refresh=1: a full load. ?poll=1 (Refresh button, CLI): one incremental poll first. Otherwise
+	// ?refresh=1: a full load. ?poll=1 (Refresh button, CLI): one sweep first, the poll that compares
+	// every open MR, so a click also catches what updatedAt misses (a resolved thread, merge status
+	// after another merge, a pipeline that finished). Otherwise
 	// the current snapshot at once, no GitLab call: a page that opens /api/events kicks the poller,
 	// and the stream says when newer data is in.
 	mux.HandleFunc("GET /api/data", func(w http.ResponseWriter, r *http.Request) {
@@ -373,12 +375,7 @@ func serve(store *Store, addr string, open bool) error {
 		}
 		snap, err := store.Get(false)
 		if err == nil && !store.loading() && q.Has("poll") {
-			ctx := interactive(r.Context())
-			_, perr := store.Poll(ctx, pollChanged)
-			if perr == nil {
-				_, perr = store.Poll(ctx, pollBusy)
-			}
-			if perr != nil {
+			if _, perr := store.Poll(interactive(r.Context()), pollSweep); perr != nil {
 				store.warn(perr)
 			}
 			snap, err = store.Get(false)

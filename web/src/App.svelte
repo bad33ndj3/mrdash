@@ -77,14 +77,18 @@
 
   // Live: the server pushes "something changed" (SSE); the page then reads /api/data, which is local.
   // A hidden tab closes the stream, so the server stops asking GitLab; coming back polls at once.
+  // checking: the stream (re)opened, which makes the server compare every open MR with GitLab;
+  // until its first message the page says so, instead of an old "updated 20 min ago" alone.
   let live = $state(false)
+  let checking = $state(false)
   let es
   function connect() {
     if (es || document.hidden) return
     es = new EventSource('/api/events')
-    es.onopen = () => (live = true)
-    es.onerror = () => (live = false)
+    es.onopen = () => { live = true; checking = true }
+    es.onerror = () => { live = false; checking = false }
     es.onmessage = (e) => {
+      checking = false
       const ev = JSON.parse(e.data)
       load().then(() => {
         for (const r of ev.changed || []) flash[r] = true
@@ -96,6 +100,7 @@
     es?.close()
     es = null
     live = false
+    checking = false
   }
   connect()
   document.addEventListener('visibilitychange', () => (document.hidden ? disconnect() : connect()))
@@ -252,7 +257,7 @@
     {/each}
     <span class="sync">
       <span class="live" class:on={live} data-testid="live" title={live ? 'Live: changes show up by themselves' : 'Not live: use Refresh'}></span>
-      {#if snap}<span data-testid="freshness">updated {agoShort(snap.generatedAt, now)} ago{#if snap.stale || snap.partial}<span class="busy"> · refreshing…</span>{/if}</span>{/if}
+      {#if snap}<span data-testid="freshness">updated {agoShort(snap.generatedAt, now)} ago{#if snap.stale || snap.partial}<span class="busy"> · refreshing…</span>{:else if checking && now - new Date(snap.generatedAt) > 5000}<span class="busy" data-testid="checking"> · checking GitLab…</span>{/if}</span>{/if}
       <button onclick={() => load('poll')} disabled={!!loading} title="Check GitLab for changes now">{loading === 'poll' ? 'Checking…' : 'Refresh'}</button>
       <button class="link" onclick={() => load('refresh')} disabled={!!loading} title="Read everything again, also merged MRs (slow)" data-testid="full-refresh">{loading === 'refresh' ? 'Loading…' : 'Full refresh'}</button>
     </span>

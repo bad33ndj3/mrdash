@@ -38,6 +38,7 @@ const usage = `mrdash: MR review dashboard (GitLab login via glab)
   mrdash claim --mr <ref> --mr <ref> [--group G] [--dry-run]   (bulk: JSON with plans, skipped, failed)
   mrdash reviewer set <ref> --group G --user U [--dry-run]
   mrdash reviewer handover <ref> --from X --to Y [--dry-run]
+  mrdash reviewer remove <ref> --user X [--dry-run]
   mrdash topic set <ref> <name> [--dry-run]         (local only; an empty name removes it; "onderwerp set" works too)
   mrdash topic set --mr <ref> --mr <ref> <name> [--dry-run]       (bulk)
   mrdash topics export                              (your topics.json as JSON on stdout)
@@ -222,7 +223,7 @@ func run(args []string) error {
 		}
 		fmt.Print(text)
 		return err
-	case "claim", "reviewer set", "reviewer handover", "topic set", "merge", "automerge on", "automerge off", "retry", "rebase", "ready", "draft":
+	case "claim", "reviewer set", "reviewer handover", "reviewer remove", "topic set", "merge", "automerge on", "automerge off", "retry", "rebase", "ready", "draft":
 		if len(mrs) > 0 {
 			return runBulk(store, cmd, mrs, pos, *group, *dry)
 		}
@@ -271,7 +272,7 @@ func cliSnapshot(store *Store) (*Snapshot, error) {
 
 // cliActions maps a CLI command to the action name planFor knows.
 var cliActions = map[string]string{
-	"claim": "claim", "reviewer set": "set", "reviewer handover": "handover", "topic set": "topic",
+	"claim": "claim", "reviewer set": "set", "reviewer handover": "handover", "reviewer remove": "remove", "topic set": "topic",
 	"merge": "merge", "automerge on": "automerge_on", "automerge off": "automerge_off",
 	"retry": "retry", "rebase": "rebase", "ready": "ready", "draft": "draft",
 }

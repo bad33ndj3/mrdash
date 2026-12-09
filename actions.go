@@ -33,7 +33,7 @@ type Plan struct {
 	Local    bool   `json:"local,omitempty"`
 	localKey string // topics.json key
 	// Audit data: what the audit log records after a real write.
-	Action string `json:"-"` // claim, set, handover, topic, merge, merge_train, automerge_on, automerge_off, retry, rebase, ready
+	Action string `json:"-"` // claim, set, handover, remove, topic, merge, merge_train, automerge_on, automerge_off, retry, rebase, ready
 	Before any    `json:"-"` // reviewer usernames, the topic string, or a short state
 	After  any    `json:"-"`
 	Result any    `json:"result,omitempty"`
@@ -127,6 +127,31 @@ func PlanGroupReviewer(m *MR, group, user string) (*Plan, error) {
 	return setReviewersPlan(m, users, fmt.Sprintf("%s becomes primary reviewer for %s", user, group)), nil
 }
 
+// PlanGroupReviewers is PlanGroupReviewer for several groups at once, as one write.
+func PlanGroupReviewers(m *MR, picks map[string]string) (*Plan, error) {
+	if len(picks) == 0 {
+		return nil, errors.New("no reviewers chosen")
+	}
+	mc := *m
+	var last *Plan
+	var parts []string
+	for _, g := range slices.Sorted(maps.Keys(picks)) {
+		p, err := PlanGroupReviewer(&mc, g, picks[g])
+		if err != nil {
+			return nil, err
+		}
+		mc.Reviewers = nil
+		for _, u := range p.After.([]string) {
+			mc.Reviewers = append(mc.Reviewers, Reviewer{Username: u})
+		}
+		parts = append(parts, fmt.Sprintf("%s for %s", picks[g], g))
+		last = p
+	}
+	p := setReviewersPlan(m, last.After.([]string), fmt.Sprintf("primary reviewers of %s: %s", m.Ref, strings.Join(parts, ", ")))
+	p.Action = "set"
+	return p, nil
+}
+
 // PlanClaim makes me primary reviewer (claim). Without a group it picks the first group that
 // needs a reviewer and that I may approve.
 func PlanClaim(m *MR, me, group string) (*Plan, error) {
@@ -167,6 +192,18 @@ func PlanHandover(m *MR, from, to string) (*Plan, error) {
 	}
 	p := setReviewersPlan(m, users, fmt.Sprintf("review of %s goes from %s to %s", m.Ref, from, to))
 	p.Action = "handover"
+	return p, nil
+}
+
+// PlanRemoveReviewer takes user off the reviewer list; nobody takes over.
+func PlanRemoveReviewer(m *MR, user string) (*Plan, error) {
+	users := reviewerNames(m)
+	i := slices.Index(users, user)
+	if i < 0 {
+		return nil, fmt.Errorf("%s is not a reviewer of %s", user, m.Ref)
+	}
+	p := setReviewersPlan(m, slices.Delete(users, i, i+1), fmt.Sprintf("%s is removed as reviewer of %s", user, m.Ref))
+	p.Action = "remove"
 	return p, nil
 }
 
@@ -293,6 +330,8 @@ func restMR(m *MR, tail string) string {
 // ActionRequest is one write, from the CLI or from POST /api/action.
 type ActionRequest struct {
 	Action, Ref, Group, User, From, To, Topic string
+	// Picks is group -> user for set_all: one plan for several groups.
+	Picks map[string]string
 	// Guard is plan.guard from the dry-run the user looked at; empty skips the check.
 	Guard  string
 	DryRun bool
@@ -333,6 +372,10 @@ func planOf(action string, m *MR, me string, a ActionRequest) (*Plan, error) {
 		return PlanGroupReviewer(m, a.Group, a.User)
 	case "handover":
 		return PlanHandover(m, a.From, a.To)
+	case "set_all":
+		return PlanGroupReviewers(m, a.Picks)
+	case "remove":
+		return PlanRemoveReviewer(m, a.User)
 	case "topic":
 		return PlanTopic(m, a.Topic), nil
 	case "merge":

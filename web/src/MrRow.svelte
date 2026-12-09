@@ -13,6 +13,7 @@
   const picked = $derived(sel.refs.includes(mr.ref))
   let open = $state(false)
   let pick = $state({})
+  const picks = $derived(mr.groups.filter((g) => !g.approved && pick[g.name]).map((g) => [g.name, pick[g.name]]))
   let handTo = $state({})
   let topic = $state('')
 
@@ -161,6 +162,12 @@
               {/if}
             </div>
           {/each}
+          {#if picks.length > 1}
+            <div class="group">
+              <span class="gname"><strong>{picks.length} groups chosen</strong></span>
+              <button class="primary" data-testid="set-all" onclick={() => act({ action: 'set_all', ref: mr.ref, picks: Object.fromEntries(picks) })}>Make sole reviewer for all {picks.length}</button>
+            </div>
+          {/if}
         </section>{/if}
 
         {#if mr.reviewers.length}
@@ -175,6 +182,7 @@
                     {#each Object.keys(snap.users).filter((u) => u !== mr.author && !mr.reviewers.some((x) => x.username === u)).sort() as u}<option value={u}>{name(u)}</option>{/each}
                   </select>
                   <button disabled={!handTo[r.username]} onclick={() => act({ action: 'handover', ref: mr.ref, from: r.username, to: handTo[r.username] })}>Hand over</button>
+                  <button onclick={() => act({ action: 'remove', ref: mr.ref, user: r.username })}>Remove</button>
                 </span>
               </div>
             {/each}

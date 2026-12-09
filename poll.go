@@ -21,7 +21,8 @@ import (
 //     a pipeline that moves on does not bump updatedAt.
 //   - pollSweep (every 5 min, ~2-3 s for 130 MRs): the fingerprint of every open MR, for what
 //     updatedAt misses (merge status after another merge, a resolved thread), and MRs that left
-//     the open list (merged or closed).
+//     the open list (merged or closed). The Refresh button and the CLI also run a sweep: a click must
+//     show what GitLab says now, not only what bumped updatedAt.
 // A full load only runs at start without a usable cache, every fullEvery (merged MRs), or on
 // a manual "Full refresh".
 
@@ -478,9 +479,11 @@ func (s *Store) RunPoller(ctx context.Context) {
 			_, err = s.runLoad()
 			s.poll.lastPoll.Store(now.UnixNano())
 			s.poll.lastSweep.Store(now.UnixNano())
-		case s.poll.lastSweep.Load() == 0 || now.Sub(stamp(&s.poll.lastSweep)) >= sweepEvery:
-			_, err = s.Poll(pctx, pollSweep) // also the first poll after a start from the cache
-		case s.poll.due.Load() || now.Sub(stamp(&s.poll.lastPoll)) >= pollEvery:
+		case s.poll.lastSweep.Load() == 0 || s.poll.due.Load() || now.Sub(stamp(&s.poll.lastSweep)) >= sweepEvery:
+			// Also the first poll after a start from the cache, and a page that comes back: while
+			// nobody looked, nothing was polled, so compare every open MR.
+			_, err = s.Poll(pctx, pollSweep)
+		case now.Sub(stamp(&s.poll.lastPoll)) >= pollEvery:
 			_, err = s.Poll(pctx, pollChanged)
 		case now.Sub(stamp(&s.poll.lastFast)) >= fastEvery:
 			_, err = s.Poll(pctx, pollBusy)

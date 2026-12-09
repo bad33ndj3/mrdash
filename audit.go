@@ -17,7 +17,7 @@ type AuditEntry struct {
 	Time    string `json:"time"`
 	User    string `json:"user"`
 	Ref     string `json:"ref"`
-	Action  string `json:"action"` // claim, set, handover, topic, merge, merge_train, automerge_on, automerge_off, retry, rebase, ready
+	Action  string `json:"action"` // claim, set, handover, remove, topic, merge, merge_train, automerge_on, automerge_off, retry, rebase, ready
 	Summary string `json:"summary"`
 	Before  any    `json:"before"` // reviewer usernames, the topic, or a short state ("draft", "auto-merge off")
 	After   any    `json:"after"`

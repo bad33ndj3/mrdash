@@ -299,3 +299,29 @@ func TestGuardCoversShaAndStrategy(t *testing.T) {
 		t.Fatalf("guards must differ: %s %s %s", a.Guard, b.Guard, c.Guard)
 	}
 }
+
+func TestPlanRemoveReviewer(t *testing.T) {
+	m := &MR{Ref: "a!1", Author: "x", Reviewers: []Reviewer{{Username: "a"}, {Username: "b"}}}
+	p, err := PlanRemoveReviewer(m, "a")
+	if err != nil || p.Action != "remove" || !slices.Equal(p.After.([]string), []string{"b"}) {
+		t.Fatalf("got %+v, %v", p, err)
+	}
+	if _, err := PlanRemoveReviewer(m, "zz"); err == nil {
+		t.Fatal("a non-reviewer must be refused")
+	}
+}
+
+func TestPlanGroupReviewersOneWrite(t *testing.T) {
+	m := &MR{Ref: "a!1", Author: "x", Reviewers: []Reviewer{{Username: "a"}, {Username: "b"}},
+		Groups: []Group{
+			{Name: "G1", Type: "CODE_OWNER", Eligible: []string{"a", "c"}, Assigned: []string{"a"}},
+			{Name: "G2", Type: "CODE_OWNER", Eligible: []string{"b", "d"}, Assigned: []string{"b"}},
+		}}
+	p, err := PlanGroupReviewers(m, map[string]string{"G1": "c", "G2": "d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(slices.Values(p.After.([]string))); !slices.Equal(got, []string{"c", "d"}) {
+		t.Fatalf("got %v", got)
+	}
+}

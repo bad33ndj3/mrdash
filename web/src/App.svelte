@@ -340,6 +340,7 @@
                       <option value="">Hand over…</option>
                       {#each Object.keys(snap.users).filter((u) => u !== m.author && !m.reviewers.some((r) => r.username === u)).sort() as u}<option value={u}>{name(u)}</option>{/each}
                     </select>
+                    <button data-testid="person-remove" aria-label="Remove {name(p.user)} from {m.ref}" onclick={() => act({ action: 'remove', ref: m.ref, user: p.user })}>Remove</button>
                   {/if}
                 </li>
               {/snippet}

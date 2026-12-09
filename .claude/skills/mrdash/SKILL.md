@@ -47,6 +47,7 @@ Write only on MRs the user names. Reviewer lists are replaced as a whole, so tak
 mrdash claim api!42 --dry-run                       # become primary reviewer (--group G when there are several)
 mrdash reviewer set api!42 --group "API Team" --user anna --dry-run
 mrdash reviewer handover api!42 --from me --to anna --dry-run
+mrdash reviewer remove api!42 --user anna --dry-run   # take a reviewer off, nobody takes over
 mrdash automerge on api!42 --dry-run
 mrdash automerge off api!42 --dry-run
 mrdash retry api!42 --dry-run                       # retry the failed jobs of the pipeline

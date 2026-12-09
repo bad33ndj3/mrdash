@@ -13,6 +13,7 @@ Everything runs with your own `glab` login: in GitLab the action is in your name
 | Claim | Claim button | `mrdash claim <ref>` | `mergeRequestSetReviewers` |
 | Set reviewer (group) | Make sole reviewer | `mrdash reviewer set <ref> --group G --user U` | `mergeRequestSetReviewers` |
 | Hand over | Hand over | `mrdash reviewer handover <ref> --from X --to Y` | `mergeRequestSetReviewers` |
+| Remove reviewer (`remove`) | Remove | `mrdash reviewer remove <ref> --user X` | `mergeRequestSetReviewers` |
 | Set topic (`topic`) | Set topic | `mrdash topic set <ref> <name>` | none: only the local file `topics.json` |
 | Remove topic | Remove topic | `mrdash topic set <ref> ""` | none: only the local file |
 | Merge (`merge`) | Merge | `mrdash merge <ref> --yes` | `mergeRequestAccept` without strategy |
@@ -179,6 +180,7 @@ Existing system notes and sent mails never go away. You can put the state back, 
 | Claim | `mrdash reviewer set <ref> --group G --user <previous reviewer>` (removes you), or `reviewer handover --from you --to <previous>`, or the sidebar in GitLab |
 | Set reviewer | set the previous person with `reviewer set`, or change the list in GitLab |
 | Hand over | `mrdash reviewer handover <ref> --from <new> --to <old>` |
+| Remove reviewer | `mrdash reviewer set <ref> --group G --user <removed reviewer>`, or the sidebar in GitLab |
 | Set topic | `mrdash topic set <ref> "<old name>"` (local) |
 | Merge | not possible; only a revert MR in GitLab |
 | Merge train | take the MR out of the train in GitLab |
@@ -201,7 +203,7 @@ Existing system notes and sent mails never go away. You can put the state back, 
 Every **successful, real** write goes into `audit.jsonl` as one line:
 
 - Path: `$XDG_STATE_HOME/mrdash/audit.jsonl`, otherwise `~/.local/state/mrdash/audit.jsonl` (directory 0700, file 0600).
-- Fields: `time` (RFC 3339), `user`, `ref`, `action` (`claim`, `set`, `handover`, `merge`, `merge_train`, `automerge_on`, `automerge_off`, `retry`, `rebase`, `ready`, `draft`), `summary`, `before`, `after` (reviewer list or a short state such as `draft` and `auto-merge off`).
+- Fields: `time` (RFC 3339), `user`, `ref`, `action` (`claim`, `set`, `handover`, `remove`, `merge`, `merge_train`, `automerge_on`, `automerge_off`, `retry`, `rebase`, `ready`, `draft`), `summary`, `before`, `after` (reviewer list or a short state such as `draft` and `auto-merge off`).
 - A dry run and a failed write write nothing. If writing the log itself fails, the GitLab action stays and mrdash reports the error in the log or on stderr.
 - Read: `mrdash audit [--n 50]` (JSON, newest first), `GET /api/audit` (last 200) and the **Audit log** tab.
 - It is a local file per computer and no proof towards GitLab: whoever edits the file edits the log.

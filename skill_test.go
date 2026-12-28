@@ -8,7 +8,7 @@ import (
 )
 
 // Every command in `mrdash help` must be in the agent skill, so the skill never lags the CLI.
-// A CLI change updates .claude/skills/mrdash/SKILL.md in the same commit (see CLAUDE.md).
+// A CLI change updates .claude/skills/mrdash/SKILL.md in the same commit (see AGENTS.md).
 func TestSkillCoversEveryCommand(t *testing.T) {
 	raw, err := os.ReadFile(".claude/skills/mrdash/SKILL.md")
 	if err != nil {
